@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
+import { defineComponent, h, onUnmounted } from 'vue';
 import { useSettingsStore } from '../stores/settings';
 import EditorLayout from './EditorLayout.vue';
 
@@ -171,5 +172,35 @@ describe('EditorLayout text column', () => {
     wrapper.get('.preview-content').element.dispatchEvent(pointerEvent('pointerdown', 0));
     document.dispatchEvent(pointerEvent('pointermove', 100));
     expect(store.contentWidth).toBe(780);
+  });
+});
+
+
+describe('EditorLayout mode changes', () => {
+  it('keeps both pane components and their DOM alive across mode changes', async () => {
+    const destroyed = vi.fn();
+    const Pane = defineComponent({
+      setup() {
+        onUnmounted(destroyed);
+        return () => h('div', { class: 'pane-content' });
+      },
+    });
+    const wrapper = mount(EditorLayout, {
+      props: { layoutMode: 'preview' },
+      slots: { editor: () => h(Pane), preview: () => h(Pane) },
+    });
+    const editor = wrapper.get('.editor-pane .pane-content').element;
+    const preview = wrapper.get('.preview-pane .pane-content').element;
+
+    for (const mode of ['focus', 'split', 'preview', 'focus', 'preview'] as const) {
+      await wrapper.setProps({ layoutMode: mode });
+      expect(wrapper.get('.editor-pane .pane-content').element).toBe(editor);
+      expect(wrapper.get('.preview-pane .pane-content').element).toBe(preview);
+      expect(destroyed).not.toHaveBeenCalled();
+      expect((wrapper.get('.editor-pane').element as HTMLElement).style.display === 'none').toBe(mode === 'preview');
+      expect((wrapper.get('.preview-pane').element as HTMLElement).style.display === 'none').toBe(mode === 'focus');
+    }
+    wrapper.unmount();
+    expect(destroyed).toHaveBeenCalledTimes(2);
   });
 });

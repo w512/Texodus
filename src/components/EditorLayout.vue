@@ -9,7 +9,7 @@
     @pointerleave="edgeHover = false"
   >
     <Transition name="panel">
-      <div v-if="layoutMode !== 'preview'" class="editor-pane" :style="paneStyle">
+      <div v-show="layoutMode !== 'preview'" class="editor-pane" :style="paneStyle">
         <slot name="editor"></slot>
       </div>
     </Transition>
@@ -21,7 +21,7 @@
       @pointerdown="startDrag"
     ></div>
     <Transition name="panel">
-      <div v-if="layoutMode !== 'focus'" class="preview-pane" :style="paneStyle">
+      <div v-show="layoutMode !== 'focus'" class="preview-pane" :style="paneStyle">
         <slot name="preview"></slot>
       </div>
     </Transition>
@@ -35,6 +35,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { type LayoutMode, useSettingsStore } from '../stores/settings';
+import { useMarkdownPreview } from '../composables/useMarkdownPreview';
 
 // Smallest side gutter of the text column in the single-pane layouts. Shared by
 // the padding formula (via --column-min-gutter) and the drag's fit limit.
@@ -50,6 +51,24 @@ const props = defineProps<{
 
 const settingsStore = useSettingsStore();
 const containerRef = ref<HTMLElement | null>(null);
+const { captureScrollPosition, restoreScrollPosition } = useMarkdownPreview();
+
+// Capture against the old wrapping before Vue changes the panes, then map
+// the same source line into the new layout. Keep both components mounted so
+// switching modes also preserves the editor's selection and undo history.
+let layoutScrollLine: number | null = null;
+watch(() => props.layoutMode, (_mode, previousMode) => {
+  layoutScrollLine = captureScrollPosition(previousMode);
+}, { flush: 'pre' });
+watch(() => props.layoutMode, (mode) => {
+  const line = layoutScrollLine;
+  layoutScrollLine = null;
+  // v-show's directive hooks also run after rendering. Wait for those hooks
+  // to reveal the pane before reading its offsets and scrollable height.
+  void nextTick(() => {
+    if (line !== null && props.layoutMode === mode) restoreScrollPosition(line, mode);
+  });
+}, { flush: 'post' });
 
 const paneStyle = computed(() => {
   if (props.layoutMode !== 'split') return {};
@@ -352,5 +371,13 @@ onUnmounted(() => {
 .panel-leave-to {
   opacity: 0;
   transform: translateX(-12px);
+}
+
+/* The departing pane must stop taking up flex space immediately, so the
+   incoming pane is measured at its final width during scroll restoration. */
+.panel-leave-active {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 </style>

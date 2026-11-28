@@ -30,8 +30,8 @@
  *      changes — i.e. on re-render, image load, mermaid, resize or font change,
  *      never on a plain scroll.
  */
-import type { EditorView } from '@codemirror/view';
-import { useSettingsStore } from '../stores/settings';
+import { EditorView } from '@codemirror/view';
+import { type LayoutMode, useSettingsStore } from '../stores/settings';
 
 let editorView: EditorView | null = null;
 let previewEl: HTMLElement | null = null;
@@ -55,6 +55,8 @@ let expectedPreviewTop: number | null = null;
 // burst; in ease mode it sustains itself until the follower settles.
 let rafId: number | null = null;
 let pendingSource: 'editor' | 'preview' | null = null;
+let restoringLayout = false;
+let layoutGeneration = 0;
 
 export interface ScrollAnchor {
   line: number;
@@ -112,7 +114,9 @@ function getAnchors(): ScrollAnchor[] | null {
 /** Topmost editor source line currently visible, as a fractional 0-indexed
  *  position inside the line (e.g. 4.5 = halfway through the 5th line). */
 function editorTopLine(view: EditorView): number {
-  const scrollTop = view.scrollDOM.scrollTop;
+  // Heights are relative to the document, while scrollTop also includes the
+  // scroller's padding. documentTop accounts for that inset and the scroll.
+  const scrollTop = Math.max(0, view.scrollDOM.getBoundingClientRect().top - view.documentTop);
   const block = view.lineBlockAtHeight(scrollTop);
   const lineNum = view.state.doc.lineAt(block.from).number - 1;
   const frac = block.height > 0
@@ -130,7 +134,9 @@ function editorLineToScroll(view: EditorView, line: number): number {
   const fracPart = Math.max(0, Math.min(1, line - intPart));
   const docLine = view.state.doc.line(intPart + 1);
   const block = view.lineBlockAt(docLine.from);
-  return block.top + fracPart * block.height;
+  const documentOffset = view.documentTop - view.scrollDOM.getBoundingClientRect().top
+    + view.scrollDOM.scrollTop;
+  return documentOffset + block.top + fracPart * block.height;
 }
 
 export function interpolateAnchors(
@@ -226,6 +232,64 @@ function schedule(source: 'editor' | 'preview'): void {
 
 export function useMarkdownPreview() {
   return {
+    /** Read the visible pane before a layout change destroys its geometry. */
+    captureScrollPosition(mode: LayoutMode): number | null {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = null;
+      pendingSource = null;
+      expectedEditorTop = expectedPreviewTop = null;
+      layoutGeneration++;
+      restoringLayout = false;
+      if (!editorView) return null;
+      if (mode !== 'preview') {
+        restoringLayout = true;
+        return editorTopLine(editorView);
+      }
+      const anchors = getAnchors();
+      const line = anchors && previewEl
+        ? interpolateAnchors(anchors, 'top', previewEl.scrollTop, 'line')
+        : null;
+      restoringLayout = line !== null;
+      return line;
+    },
+
+    /** Restore after reflow, using source lines rather than old pixel offsets. */
+    restoreScrollPosition(line: number, mode: LayoutMode): void {
+      const generation = layoutGeneration;
+      const view = editorView;
+      cachedAnchors = null;
+      const restorePreview = () => {
+        if (mode === 'focus' || !previewEl) return;
+        const anchors = getAnchors();
+        if (!anchors) return;
+        previewEl.scrollTop = interpolateAnchors(anchors, 'line', line, 'top');
+        expectedPreviewTop = previewEl.scrollTop;
+      };
+      if (mode === 'preview' || !view) {
+        restorePreview();
+        restoringLayout = false;
+        return;
+      }
+      // First ask CodeMirror to render and measure the target source line:
+      // offscreen blocks initially have estimated heights. On the following
+      // frame, restore the fractional offset using the measured height map.
+      const targetLine = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(line) + 1));
+      view.dispatch({ effects: EditorView.scrollIntoView(targetLine.from, { y: 'start', yMargin: 0 }) });
+      requestAnimationFrame(() => {
+        if (generation !== layoutGeneration || view !== editorView) return;
+        view.requestMeasure({
+          read: () => editorLineToScroll(view, line),
+          write: (top) => {
+            if (generation !== layoutGeneration || view !== editorView) return;
+            view.scrollDOM.scrollTop = top;
+            expectedEditorTop = view.scrollDOM.scrollTop;
+            restorePreview();
+            restoringLayout = false;
+          },
+        });
+      });
+    },
+
     setEditorView(view: EditorView | null) {
       editorView = view;
       expectedEditorTop = null;
@@ -236,12 +300,19 @@ export function useMarkdownPreview() {
       expectedPreviewTop = null;
       cachedAnchors = null;
     },
-    getEditorView(): EditorView | null { return editorView; },
-    getPreviewElement(): HTMLElement | null { return previewEl; },
+    // Consumers such as search and formatting should still target only the
+    // visible panes, even though both components now stay mounted.
+    getEditorView(): EditorView | null {
+      return useSettingsStore().layoutMode === 'preview' ? null : editorView;
+    },
+    getPreviewElement(): HTMLElement | null {
+      return useSettingsStore().layoutMode === 'focus' ? null : previewEl;
+    },
 
     /** Editor → Preview sync. Called from the editor's scroll handler. */
     syncFromEditor() {
-      if (!editorView) return;
+      if (restoringLayout || useSettingsStore().layoutMode !== 'split' || !editorView || !previewEl
+        || editorView.scrollDOM.clientHeight === 0 || previewEl.clientHeight === 0) return;
       const top = editorView.scrollDOM.scrollTop;
       // Recognise the echo of our own programmatic editor scroll and drop it,
       // so the preview can't bounce the editor back.
@@ -255,7 +326,8 @@ export function useMarkdownPreview() {
 
     /** Preview → Editor sync. Called from the preview's scroll handler. */
     syncFromPreview() {
-      if (!previewEl) return;
+      if (restoringLayout || useSettingsStore().layoutMode !== 'split' || !editorView || !previewEl
+        || editorView.scrollDOM.clientHeight === 0 || previewEl.clientHeight === 0) return;
       const top = previewEl.scrollTop;
       if (expectedPreviewTop !== null && Math.abs(top - expectedPreviewTop) <= ECHO_EPS_PX) {
         expectedPreviewTop = null;
