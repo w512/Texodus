@@ -1,13 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { rename, remove } from '@tauri-apps/plugin-fs';
+import { effectScope, nextTick } from 'vue';
+import { readDir, readTextFile, rename, remove, stat, writeTextFile } from '@tauri-apps/plugin-fs';
 import { message } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
-import { setMockFile } from '../mock-tauri';
+import { mockFs, setMockFile } from '../mock-tauri';
 import { useEditorStore } from '../stores/editor';
+import { useSettingsStore } from '../stores/settings';
+import { flushPendingSave, useAutoSave } from '../composables/useAutoSave';
+import { promptUnsavedChanges } from '../composables/useUnsavedPrompt';
 import type { FileTreeNode } from '../stores/workspace';
 import {
   deleteWorkspaceNode,
+  moveWorkspaceNode,
   renameWorkspaceNode,
   revealWorkspaceNode,
 } from './workspaceFileOperations';
@@ -28,6 +33,116 @@ function dirNode(path: string): FileTreeNode {
 
 beforeEach(() => {
   setActivePinia(createPinia());
+});
+
+describe('file operations with pending auto-saves', () => {
+  let scope: ReturnType<typeof effectScope>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(promptUnsavedChanges).mockResolvedValue('discard');
+    scope = effectScope();
+  });
+
+  afterEach(async () => {
+    scope.stop();
+    await flushPendingSave();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  async function edit(path = '/ws/foo.md') {
+    const store = useEditorStore();
+    setMockFile(path, 'original');
+    store.loadFile('original', path);
+    useSettingsStore().setAutoSave(true);
+    scope.run(() => useAutoSave(store));
+    store.updateContent('edited');
+    await nextTick();
+    return store;
+  }
+
+  it('does not recreate a deleted file after its old debounce expires', async () => {
+    await edit();
+    await deleteWorkspaceNode(fileNode('/ws/foo.md'));
+    await vi.advanceTimersByTimeAsync(1500);
+
+    await expect(stat('/ws/foo.md')).rejects.toThrow();
+    expect(writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it('cancels pending saves for every file inside a deleted folder', async () => {
+    const store = await edit('/ws/folder/a.md');
+    setMockFile('/ws/folder/sub/b.md', 'original B');
+    store.addTab({ filePath: '/ws/folder/sub/b.md', content: 'original B' });
+    store.updateContent('edited B');
+    await nextTick();
+    await deleteWorkspaceNode(dirNode('/ws/folder'));
+    await vi.advanceTimersByTimeAsync(1500);
+
+    await expect(stat('/ws/folder/a.md')).rejects.toThrow();
+    await expect(stat('/ws/folder/sub/b.md')).rejects.toThrow();
+    expect(writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it('reschedules dirty text at the renamed path without restoring the old name', async () => {
+    await edit();
+    await renameWorkspaceNode(fileNode('/ws/foo.md'), 'renamed.md');
+    await vi.advanceTimersByTimeAsync(1500);
+
+    await expect(stat('/ws/foo.md')).rejects.toThrow();
+    expect(await readTextFile('/ws/renamed.md')).toBe('edited');
+    expect(useEditorStore().isDirty).toBe(false);
+  });
+
+  it('reschedules dirty text after moving a file to a different folder', async () => {
+    await edit();
+    await moveWorkspaceNode(fileNode('/ws/foo.md'), '/ws/sub');
+    await vi.advanceTimersByTimeAsync(1500);
+
+    await expect(stat('/ws/foo.md')).rejects.toThrow();
+    expect(await readTextFile('/ws/sub/foo.md')).toBe('edited');
+  });
+
+  it('waits for an in-flight write before deleting its file', async () => {
+    let finish!: () => void;
+    vi.mocked(writeTextFile).mockImplementationOnce(async (path, data) => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      await mockFs.writeTextFile(String(path), data);
+    });
+    await edit();
+    await vi.advanceTimersByTimeAsync(1500);
+    const deleting = deleteWorkspaceNode(fileNode('/ws/foo.md'));
+    await nextTick();
+    const removedBeforeWrite = vi.mocked(remove).mock.calls.length > 0;
+    finish();
+    await deleting;
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(removedBeforeWrite).toBe(false);
+    await expect(stat('/ws/foo.md')).rejects.toThrow();
+  });
+
+  it('resumes the original pending edit when deletion is cancelled', async () => {
+    await edit();
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('cancel');
+    await deleteWorkspaceNode(fileNode('/ws/foo.md'));
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(await readTextFile('/ws/foo.md')).toBe('edited');
+  });
+
+  it('resumes the original pending edit if renaming fails', async () => {
+    await edit();
+    vi.mocked(rename).mockRejectedValueOnce(new Error('Permission denied'));
+    await renameWorkspaceNode(fileNode('/ws/foo.md'), 'renamed.md');
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(useEditorStore().filePath).toBe('/ws/foo.md');
+    expect(await readTextFile('/ws/foo.md')).toBe('edited');
+  });
 });
 
 describe('revealWorkspaceNode', () => {
@@ -71,6 +186,38 @@ describe('deleteWorkspaceNode — P2: resets every affected tab', () => {
 });
 
 describe('renameWorkspaceNode — P3: case-only rename', () => {
+  it('blocks a distinct existing file whose name differs only by case', async () => {
+    setMockFile('/ws/foo.md', 'source');
+    setMockFile('/ws/Foo.md', 'important destination');
+
+    await renameWorkspaceNode(fileNode('/ws/foo.md'), 'Foo.md');
+
+    expect(rename).not.toHaveBeenCalled();
+    expect(await readTextFile('/ws/Foo.md')).toBe('important destination');
+    expect(message).toHaveBeenCalled();
+  });
+
+  it('allows a case-insensitive alias when the directory contains only the original entry', async () => {
+    setMockFile('/ws/foo.md', 'source');
+    vi.mocked(stat).mockResolvedValueOnce(await stat('/ws/foo.md'));
+    vi.mocked(readDir).mockResolvedValueOnce([{ name: 'foo.md', isFile: true, isDirectory: false, isSymlink: false }]);
+
+    await renameWorkspaceNode(fileNode('/ws/foo.md'), 'Foo.md');
+
+    expect(rename).toHaveBeenCalledWith('/ws/foo.md', '/ws/Foo.md');
+    expect(message).not.toHaveBeenCalled();
+  });
+
+  it('stops safely if the destination check fails with a permission error', async () => {
+    setMockFile('/ws/foo.md', 'source');
+    vi.mocked(stat).mockRejectedValueOnce(new Error('Permission denied'));
+
+    await renameWorkspaceNode(fileNode('/ws/foo.md'), 'bar.md');
+
+    expect(rename).not.toHaveBeenCalled();
+    expect(message).toHaveBeenCalled();
+  });
+
   it('proceeds with a case-only rename instead of reporting a conflict', async () => {
     setMockFile('/ws/foo.md', 'x');
 

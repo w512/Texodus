@@ -1,4 +1,4 @@
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { readTextFile } from '@tauri-apps/plugin-fs';
 import { confirm, message } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -8,9 +8,10 @@ import { promptUnsavedChanges } from '../composables/useUnsavedPrompt';
 import { refreshWorkspaceTreeIfPathInside } from './workspaceService';
 import { basename, normalizePath } from '../utils/path';
 import { showToast } from '../utils/toast';
-import { markFileWritten } from '../utils/writeSuppression';
-import { flushPendingSave } from '../composables/useAutoSave';
+import { cancelPendingSave, flushPendingSave } from '../composables/useAutoSave';
 import { isMissingFileError } from './recentFilesService';
+import { applyLineEnding } from '../utils/lineEndings';
+import { writeDocumentFile } from './documentWriteService';
 
 export { showToast };
 
@@ -99,17 +100,22 @@ export async function loadFileFromPath(store: EditorStore, path: string): Promis
 
 export async function saveFile(store: EditorStore): Promise<boolean> {
   try {
-    if (!store.filePath) return await saveFileAs(store);
+    const { id, filePath, content, lineEnding } = store.activeTab;
+    if (!filePath) return await saveFileAs(store);
 
     // Written with the document's own ending; suppression records the exact
     // bytes so the watcher recognises this write as its own echo.
-    const data = store.diskContent;
-    await writeTextFile(store.filePath, data);
-    markFileWritten(store.filePath, data);
-    store.setDirty(false);
+    const data = applyLineEnding(content, lineEnding);
+    cancelPendingSave(filePath);
+    await writeDocumentFile(filePath, data);
+    const tab = store.tabs.find((t) => t.id === id);
+    const savedCurrentVersion = tab?.filePath === filePath
+      && tab.content === content && tab.lineEnding === lineEnding;
+    if (savedCurrentVersion) store.setTabDirty(id, false);
     await updateWindowTitle(store);
     showToast('File saved');
-    return true;
+    // Close/open callers must not discard edits made while the write ran.
+    return savedCurrentVersion;
   } catch (e) {
     await showError('Failed to save file', e);
     return false;
@@ -118,21 +124,26 @@ export async function saveFile(store: EditorStore): Promise<boolean> {
 
 export async function saveFileAs(store: EditorStore): Promise<boolean> {
   try {
+    const { id, filePath, content, lineEnding } = store.activeTab;
     const path = await invoke<string | null>('pick_save_path', {
-      defaultPath: store.filePath || 'untitled.md',
+      defaultPath: filePath || 'untitled.md',
     });
     if (!path) return false;
+    if (!store.tabs.some((t) => t.id === id && t.filePath === filePath)) return false;
 
-    const data = store.diskContent;
-    await writeTextFile(path, data);
-    markFileWritten(path, data);
-    store.setFilePath(path);
-    store.setDirty(false);
+    const data = applyLineEnding(content, lineEnding);
+    if (filePath) cancelPendingSave(filePath);
+    cancelPendingSave(path);
+    await writeDocumentFile(path, data);
+    const tab = store.tabs.find((t) => t.id === id && t.filePath === filePath);
+    if (tab) tab.filePath = path;
+    const savedCurrentVersion = !!tab && tab.content === content && tab.lineEnding === lineEnding;
+    if (savedCurrentVersion) store.setTabDirty(id, false);
     useSettingsStore().addRecentFile(path);
     await updateWindowTitle(store);
     await refreshWorkspaceTreeIfPathInside(path);
     showToast('File saved');
-    return true;
+    return savedCurrentVersion;
   } catch (e) {
     await showError('Failed to save file', e);
     return false;

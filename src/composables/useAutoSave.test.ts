@@ -5,6 +5,7 @@ import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { hasPendingSave, flushPendingSave, useAutoSave } from './useAutoSave';
 import { useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
+import { saveFile } from '../services/fileService';
 
 describe('hasPendingSave', () => {
   it('returns false initially', () => {
@@ -122,5 +123,104 @@ describe('flushPendingSave with a write in flight', () => {
 
     expect(await flushPendingSave()).toBe(true);
     expect(writes).toEqual([['/tmp/crlf.md', 'a\r\nb\r\nc\r\n']]);
+  });
+
+  describe('writes started by the debounce timer', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('joins a timed write even after its pending entry has been removed', async () => {
+      let finish!: () => void;
+      vi.mocked(writeTextFile).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+      await pendingEdit();
+      await vi.advanceTimersByTimeAsync(1500);
+
+      let flushed = false;
+      const flush = flushPendingSave().then((saved) => { flushed = true; return saved; });
+      await Promise.resolve();
+      const returnedBeforeWrite = flushed;
+      finish();
+
+      expect(await flush).toBe(true);
+      expect(returnedBeforeWrite).toBe(false);
+      expect(hasPendingSave()).toBe(false);
+    });
+
+    it('does not mark a newer edit clean when the old timed write finishes', async () => {
+      let finish!: () => void;
+      vi.mocked(writeTextFile).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+      await pendingEdit();
+      await vi.advanceTimersByTimeAsync(1500);
+      const store = useEditorStore();
+      store.updateContent('newer edit');
+      await nextTick();
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      const newerEditIsDirty = store.isDirty;
+
+      await flushPendingSave();
+      expect(newerEditIsDirty).toBe(true);
+      expect(store.isDirty).toBe(false);
+    });
+
+    it('serializes a flush behind the older timed write so the newest text wins', async () => {
+      let finish!: () => void;
+      const completed: string[] = [];
+      vi.mocked(writeTextFile).mockImplementation(async (_path, content) => {
+        if (content === 'edited') await new Promise<void>((resolve) => { finish = resolve; });
+        completed.push(content);
+      });
+      await pendingEdit();
+      await vi.advanceTimersByTimeAsync(1500);
+      useEditorStore().updateContent('newest text');
+      await nextTick();
+      const flush = flushPendingSave();
+      await Promise.resolve();
+      const startedBeforeRelease = vi.mocked(writeTextFile).mock.calls.length;
+      finish();
+      await flush;
+
+      expect(startedBeforeRelease).toBe(1);
+      expect(completed).toEqual(['edited', 'newest text']);
+      expect(useEditorStore().isDirty).toBe(false);
+    });
+
+    it('orders a manual save after the older timed write and removes its stale debounce', async () => {
+      let finish!: () => void;
+      const completed: string[] = [];
+      vi.mocked(writeTextFile).mockImplementation(async (_path, content) => {
+        if (content === 'edited') await new Promise<void>((resolve) => { finish = resolve; });
+        completed.push(content);
+      });
+      await pendingEdit();
+      await vi.advanceTimersByTimeAsync(1500);
+      const store = useEditorStore();
+      store.updateContent('manual edit');
+      await nextTick();
+      const saving = saveFile(store);
+      finish();
+
+      expect(await saving).toBe(true);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(completed).toEqual(['edited', 'manual edit']);
+      expect(hasPendingSave()).toBe(false);
+    });
+
+    it('allows the next queued write to recover after an older write fails', async () => {
+      let fail!: (reason: Error) => void;
+      vi.mocked(writeTextFile)
+        .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; }))
+        .mockResolvedValueOnce();
+      await pendingEdit();
+      await vi.advanceTimersByTimeAsync(1500);
+      useEditorStore().updateContent('retry text');
+      await nextTick();
+      const flush = flushPendingSave();
+      fail(new Error('Temporary failure'));
+
+      expect(await flush).toBe(true);
+      expect(writeTextFile).toHaveBeenLastCalledWith('/tmp/note.md', 'retry text');
+      expect(useEditorStore().isDirty).toBe(false);
+    });
   });
 });

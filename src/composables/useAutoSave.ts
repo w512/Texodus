@@ -13,13 +13,12 @@
  */
 
 import { watch, onUnmounted, type WatchStopHandle } from 'vue';
-import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
 import { showToast } from '../utils/toast';
-import { isSamePath } from '../utils/path';
-import { markFileWritten } from '../utils/writeSuppression';
+import { isSameOrInside, isSamePath, normalizePath } from '../utils/path';
 import { applyLineEnding, type LineEnding } from '../utils/lineEndings';
+import { writeDocumentFile } from '../services/documentWriteService';
 
 type EditorStore = ReturnType<typeof useEditorStore>;
 
@@ -28,6 +27,8 @@ const AUTOSAVE_DEBOUNCE_MS = 1500;
 // ── Module-level state (singleton) ─────────────────────────────────────────────
 
 interface PendingSave {
+  path: string;
+  tabId: string;
   content: string;
   // Captured with the content: by the time the debounce fires the tab may be
   // gone (closed, renamed), and the file must still keep its own ending.
@@ -39,6 +40,8 @@ interface PendingSave {
 // slot) so a scheduled save for tab A is never clobbered when the user switches
 // to and edits tab B before A's debounce fires.
 const pending = new Map<string, PendingSave>();
+const inFlight = new Map<Promise<boolean>, PendingSave>();
+const pausedPaths = new Map<string, number>();
 
 // The flush currently in flight, if any. Callers join it instead of being told
 // "nothing to do" — see flushPendingSave.
@@ -46,20 +49,72 @@ let currentFlush: Promise<boolean> | null = null;
 
 /** True when at least one file has a pending debounced auto-save. */
 export function hasPendingSave(): boolean {
-  return pending.size > 0;
+  return pending.size > 0 || inFlight.size > 0;
+}
+
+/** A manual save supersedes any older debounced snapshot for this path. */
+export function cancelPendingSave(path: string): void {
+  const key = normalizePath(path);
+  const entry = pending.get(key);
+  if (entry) clearTimeout(entry.timer);
+  pending.delete(key);
+}
+
+function startSave(entry: PendingSave): Promise<boolean> {
+  const saving = doSave(entry);
+  inFlight.set(saving, entry);
+  void saving.then(() => inFlight.delete(saving));
+  return saving;
+}
+
+function isPaused(path: string): boolean {
+  return [...pausedPaths.keys()].some((root) => isSameOrInside(path, root));
+}
+
+/** Stop old-path writes before a file/folder mutation. Resume dirty documents
+ *  afterwards, using their current paths; cancellation resumes the originals. */
+export async function withAutoSavePaused<T>(path: string, operation: () => Promise<T>): Promise<T> {
+  const key = normalizePath(path);
+  const store = useEditorStore();
+  const affectedIds = new Set(store.tabs
+    .filter((tab) => tab.filePath && isSameOrInside(tab.filePath, path))
+    .map((tab) => tab.id));
+  pausedPaths.set(key, (pausedPaths.get(key) ?? 0) + 1);
+  for (const entry of pending.values()) {
+    if (isSameOrInside(entry.path, path)) cancelPendingSave(entry.path);
+  }
+  try {
+    await Promise.all([...inFlight.entries()]
+      .filter(([, entry]) => isSameOrInside(entry.path, path))
+      .map(([saving]) => saving));
+    return await operation();
+  } finally {
+    const count = pausedPaths.get(key)! - 1;
+    if (count) pausedPaths.set(key, count);
+    else pausedPaths.delete(key);
+    if (useSettingsStore().autoSave) {
+      for (const tab of store.tabs) {
+        if (tab.filePath && tab.isDirty && (affectedIds.has(tab.id) || isSameOrInside(tab.filePath, path))) {
+          scheduleSave(tab.filePath, tab.id, tab.content, tab.lineEnding);
+        }
+      }
+    }
+  }
 }
 
 /** Drains `pending` until it stays empty, writing every entry. Loops because a
  *  fresh edit can schedule a save while we're awaiting the previous write. */
 async function drainPending(): Promise<boolean> {
   let saved = false;
-  while (pending.size > 0) {
-    const entries = [...pending.entries()];
+  while (pending.size > 0 || inFlight.size > 0) {
+    const entries = [...pending.values()];
     pending.clear();
-    for (const [, p] of entries) clearTimeout(p.timer);
-    for (const [path, p] of entries) {
-      if (await doSave(path, p.content, p.lineEnding)) saved = true;
+    for (const entry of entries) {
+      clearTimeout(entry.timer);
+      startSave(entry);
     }
+    const results = await Promise.all([...inFlight.keys()]);
+    if (results.some(Boolean)) saved = true;
   }
   return saved;
 }
@@ -81,17 +136,16 @@ export function flushPendingSave(): Promise<boolean> {
   return currentFlush;
 }
 
-async function doSave(path: string, content: string, lineEnding: LineEnding): Promise<boolean> {
+async function doSave({ path, tabId, content, lineEnding }: PendingSave): Promise<boolean> {
   const data = applyLineEnding(content, lineEnding);
   try {
-    await writeTextFile(path, data);
+    await writeDocumentFile(path, data);
     const store = useEditorStore();
     // Normalised compare: `path` was captured when the save was scheduled, and
     // a folder rename in between rewrites the tab's path to forward slashes —
     // a `===` miss here would leave the tab dirty after a successful write.
-    const tab = store.tabs.find((t) => t.filePath && isSamePath(t.filePath, path));
-    if (tab) store.setTabDirty(tab.id, false);
-    markFileWritten(path, data);
+    const tab = store.tabs.find((t) => t.id === tabId && t.filePath && isSamePath(t.filePath, path));
+    if (tab?.content === content && tab.lineEnding === lineEnding) store.setTabDirty(tab.id, false);
     return true;
   } catch (e) {
     console.warn('Auto-save failed:', path, e);
@@ -100,14 +154,17 @@ async function doSave(path: string, content: string, lineEnding: LineEnding): Pr
   }
 }
 
-function scheduleSave(path: string, content: string, lineEnding: LineEnding): void {
-  const existing = pending.get(path);
+function scheduleSave(path: string, tabId: string, content: string, lineEnding: LineEnding): void {
+  if (isPaused(path)) return;
+  const key = normalizePath(path);
+  const existing = pending.get(key);
   if (existing) clearTimeout(existing.timer);
   const timer = setTimeout(() => {
-    pending.delete(path);
-    void doSave(path, content, lineEnding);
+    pending.delete(key);
+    startSave(entry);
   }, AUTOSAVE_DEBOUNCE_MS);
-  pending.set(path, { content, lineEnding, timer });
+  const entry = { path, tabId, content, lineEnding, timer };
+  pending.set(key, entry);
 }
 
 /**
@@ -133,7 +190,7 @@ export function useAutoSave(store: EditorStore): void {
         // `store.content` (the getter follows the active tab) but leaves the
         // newly-active tab clean — don't rewrite an unmodified file to disk.
         if (!tab.isDirty) return;
-        scheduleSave(tab.filePath, newContent, tab.lineEnding);
+        scheduleSave(tab.filePath, tab.id, newContent, tab.lineEnding);
       },
     );
   }
@@ -152,8 +209,8 @@ export function useAutoSave(store: EditorStore): void {
       if (enabled) {
         startContentWatcher();
       } else {
-        // Flushing pending before stopping so no content is lost.
-        void flushPendingSave().finally(() => stopContentWatcher());
+        stopContentWatcher();
+        void flushPendingSave();
       }
     },
     { immediate: true },

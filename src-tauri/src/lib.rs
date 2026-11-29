@@ -71,7 +71,7 @@ fn is_supported_path(path: &str) -> bool {
 /// "Open With"/argv routing, and drag-drop. Never expose this as a
 /// webview-invokable command — a compromised webview could mint grants for
 /// arbitrary paths and the whole scope model would collapse.
-fn grant_path_scope(app: &AppHandle, path: &Path) {
+fn grant_path_scope<R: tauri::Runtime>(app: &AppHandle<R>, path: &Path) {
     if let Some(scope) = app.try_fs_scope() {
         let _ = scope.allow_file(path);
         if let Some(parent) = path.parent() {
@@ -81,6 +81,20 @@ fn grant_path_scope(app: &AppHandle, path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = app.asset_protocol_scope().allow_directory(parent, true);
     }
+}
+
+/// Install grants for trusted startup argv after plugins initialize their
+/// scopes, before the frontend drains the already-seeded pending-file queue.
+fn with_initial_file_scopes<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    paths: Vec<String>,
+) -> tauri::Builder<R> {
+    builder.setup(move |app| {
+        for path in &paths {
+            grant_path_scope(app.handle(), Path::new(path));
+        }
+        Ok(())
+    })
 }
 
 /// Collects every arg that looks like a supported file path (multi-select
@@ -545,10 +559,10 @@ pub fn run() {
             .pending_files
             .lock()
             .unwrap()
-            .insert("main".to_string(), initial);
+            .insert("main".to_string(), initial.clone());
     }
 
-    let mut builder = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(state)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -576,6 +590,7 @@ pub fn run() {
                 }
             }
         });
+    let mut builder = with_initial_file_scopes(builder, initial);
 
     // Single-instance: when a user double-clicks a .md while Texodus is already
     // running, Windows/Linux spawn a second process; this plugin forwards its
@@ -641,6 +656,40 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(desktop)]
+    #[test]
+    #[allow(deprecated)] // Run setup once without starting a real OS event loop.
+    fn startup_files_gain_fs_and_asset_scope_before_the_queue_is_consumed() {
+        let root = std::env::temp_dir().join(format!("texodus-startup-scope-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("first")).unwrap();
+        std::fs::create_dir_all(root.join("second")).unwrap();
+        let files = vec![root.join("first/note.md"), root.join("second/log.txt")];
+        for path in &files {
+            std::fs::write(path, "test").unwrap();
+        }
+        let paths: Vec<_> = files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let state = AppState::default();
+        state.pending_files.lock().unwrap().insert("main".to_string(), paths.clone());
+        let mut app = with_initial_file_scopes(
+            tauri::test::mock_builder().manage(state).plugin(tauri_plugin_fs::init()),
+            paths.clone(),
+        )
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+        assert!(!app.fs_scope().is_allowed(&files[0]));
+        app.run_iteration(|_, _| {});
+
+        for file in &files {
+            assert!(app.fs_scope().is_allowed(file));
+            let image = file.parent().unwrap().join("images/picture.png");
+            assert!(app.fs_scope().is_allowed(&image));
+            assert!(app.asset_protocol_scope().is_allowed(&image));
+        }
+        assert!(!app.fs_scope().is_allowed(root.join("unpicked/secret.md")));
+        assert_eq!(app.state::<AppState>().pending_files.lock().unwrap()["main"], paths);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn supported_document_paths_match_extensions_case_insensitively() {

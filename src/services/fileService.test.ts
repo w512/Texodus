@@ -40,6 +40,37 @@ beforeEach(() => {
 // The default mock invoke resolves `undefined` for unset commands = cancel.
 
 describe('saveFile', () => {
+  it('marks only the captured tab clean when the active tab changes during a write', async () => {
+    const store = useEditorStore();
+    store.loadFile('original A', '/tmp/a.md');
+    store.updateContent('edited A');
+    const idA = store.activeTabId;
+    let finish!: () => void;
+    mockedWriteTextFile.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const saving = saveFile(store);
+    const idB = store.addTab({ content: 'unsaved B', filePath: '/tmp/b.md', isDirty: true });
+    finish();
+
+    expect(await saving).toBe(true);
+    expect(store.tabs.find((t) => t.id === idA)!.isDirty).toBe(false);
+    expect(store.tabs.find((t) => t.id === idB)!.isDirty).toBe(true);
+  });
+
+  it('keeps edits made during the write dirty and prevents destructive callers from proceeding', async () => {
+    const store = useEditorStore();
+    store.loadFile('original', '/tmp/a.md');
+    store.updateContent('first edit');
+    let finish!: () => void;
+    mockedWriteTextFile.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const saving = saveFile(store);
+    store.updateContent('newer edit');
+    finish();
+
+    expect(await saving).toBe(false);
+    expect(store.content).toBe('newer edit');
+    expect(store.isDirty).toBe(true);
+  });
+
   it('writes content to the existing file path and clears dirty', async () => {
     const store = useEditorStore();
     store.loadFile('content', '/tmp/note.md');
@@ -85,6 +116,52 @@ describe('saveFile', () => {
 });
 
 describe('saveFileAs', () => {
+  it('keeps Save As bound to its original tab across both the dialog and the write', async () => {
+    const store = useEditorStore();
+    store.updateContent('draft A');
+    const idA = store.activeTabId;
+    let pick!: (path: string) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise<string>((resolve) => { pick = resolve; }));
+    let finish!: () => void;
+    const started = new Promise<void>((resolveStarted) => {
+      mockedWriteTextFile.mockImplementationOnce(() => new Promise<void>((resolve) => {
+        finish = resolve;
+        resolveStarted();
+      }));
+    });
+    const saving = saveFileAs(store);
+    const idB = store.addTab({ content: 'draft B', isDirty: true });
+    pick('/tmp/copy.md');
+    await started;
+    finish();
+
+    expect(await saving).toBe(true);
+    expect(mockedWriteTextFile).toHaveBeenCalledWith('/tmp/copy.md', 'draft A');
+    expect(store.tabs.find((t) => t.id === idA)).toMatchObject({ filePath: '/tmp/copy.md', isDirty: false });
+    expect(store.tabs.find((t) => t.id === idB)).toMatchObject({ filePath: null, isDirty: true });
+  });
+
+  it('does not mark new edits clean when Save As finishes', async () => {
+    const store = useEditorStore();
+    store.updateContent('draft');
+    let finish!: () => void;
+    vi.mocked(invoke).mockResolvedValueOnce('/tmp/copy.md');
+    const started = new Promise<void>((resolveStarted) => {
+      mockedWriteTextFile.mockImplementationOnce(() => new Promise<void>((resolve) => {
+        finish = resolve;
+        resolveStarted();
+      }));
+    });
+    const saving = saveFileAs(store);
+    await started;
+    store.updateContent('newer draft');
+    finish();
+
+    expect(await saving).toBe(false);
+    expect(store.filePath).toBe('/tmp/copy.md');
+    expect(store.isDirty).toBe(true);
+  });
+
   it('saves to the chosen path and updates store', async () => {
     const store = useEditorStore();
     store.updateContent('hello');
