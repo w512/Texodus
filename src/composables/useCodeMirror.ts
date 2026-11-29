@@ -15,6 +15,8 @@ import {
   EditorView,
   keymap,
   highlightActiveLine,
+  lineNumbers,
+  highlightActiveLineGutter,
   drawSelection,
   dropCursor,
   Decoration,
@@ -144,8 +146,19 @@ function buildTheme(opts: ThemeOpts) {
         overflowY: 'auto',
       },
       '.cm-content': {
-        padding: '0',
+        position: 'relative',
+        padding: '0 0.75rem',
         caretColor: 'var(--accent-color)',
+      },
+      // Paint below CodeMirror's selection layer so selected text stays visible.
+      '.cm-content::before': {
+        content: '""',
+        position: 'absolute',
+        inset: '-0.75rem 0',
+        zIndex: '-3',
+        backgroundColor: 'var(--editor-bg)',
+        borderRadius: '6px',
+        pointerEvents: 'none',
       },
       '&.cm-focused': {
         outline: 'none',
@@ -173,7 +186,19 @@ function buildTheme(opts: ThemeOpts) {
         backgroundColor: 'var(--search-highlight)',
         color: 'var(--search-highlight-fg)',
       },
-      '.cm-gutters': { display: 'none' },
+      '.cm-gutters': {
+        backgroundColor: 'var(--bg-color)',
+        color: 'var(--text-muted)',
+        border: 'none',
+      },
+      '.cm-lineNumbers .cm-gutterElement': {
+        padding: '0 0.75rem 0 0',
+        minWidth: '2.5ch',
+      },
+      '.cm-activeLineGutter': {
+        backgroundColor: 'transparent',
+        color: 'var(--accent-color)',
+      },
     },
     { dark: opts.dark },
   );
@@ -205,6 +230,8 @@ export function createMarkdownState(opts: CreateStateOpts): EditorState {
       drawSelection(),
       dropCursor(),
       highlightActiveLine(),
+      lineNumbers(),
+      highlightActiveLineGutter(),
       bracketMatching(),
       closeBrackets(),
       searchHighlightField,

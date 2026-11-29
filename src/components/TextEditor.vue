@@ -161,8 +161,8 @@ onUnmounted(() => {
 .editor-textarea {
   width: 100%;
   height: 100%;
-  background: transparent;
+  background: var(--bg-color);
   color: var(--text-color);
-  transition: color 0.2s;
+  transition: background-color 0.25s, color 0.2s;
 }
 </style>

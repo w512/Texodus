@@ -40,6 +40,7 @@ const themeStyle = computed<Record<string, string>>(() => {
     '--bg-color':               t.bgColor,
     '--bg-color-rgb':           `${bg.r}, ${bg.g}, ${bg.b}`,
     '--bg-secondary':           t.bgSecondary,
+    '--editor-bg':              t.editorBg,
     '--toolbar-bg':             t.toolbarBg,
     '--border-color':           t.borderColor,
     '--text-color':             t.textColor,
