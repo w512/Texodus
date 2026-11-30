@@ -101,7 +101,7 @@ async function onClose(id: string, event: Event) {
     const choice = await promptUnsavedChanges();
     if (choice === 'cancel') return;
     if (choice === 'save') {
-      const saved = await saveFile(editorStore);
+      const saved = await saveFile(editorStore, tab.id);
       if (!saved) return;
     }
   }
@@ -249,7 +249,7 @@ async function onContextCloseOthers() {
     const choice = await promptUnsavedChanges();
     if (choice === 'cancel') return;
     if (choice === 'save') {
-      const saved = await saveFile(editorStore);
+      const saved = await saveFile(editorStore, tab.id);
       if (!saved) return;
     }
   }
@@ -270,7 +270,7 @@ async function onContextCloseRight() {
     const choice = await promptUnsavedChanges();
     if (choice === 'cancel') return;
     if (choice === 'save') {
-      const saved = await saveFile(editorStore);
+      const saved = await saveFile(editorStore, tab.id);
       if (!saved) return;
     }
   }

@@ -248,7 +248,7 @@ onMounted(async () => {
         const choice = await promptUnsavedChanges();
         if (choice === 'cancel') return;
         if (choice === 'save') {
-          const saved = await saveFile(editorStore);
+          const saved = await saveFile(editorStore, id);
           if (!saved) return;
         }
       }

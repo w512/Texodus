@@ -16,8 +16,10 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   saveFile,
   saveFileAs,
+  loadFileFromPath,
   newFile,
   closeFile,
+  requestCloseDocument,
   requestNewDocument,
   requestOpenDocument,
   requestOpenFromPath,
@@ -33,6 +35,67 @@ const mockedWriteTextFile = vi.mocked(writeTextFile);
 
 beforeEach(() => {
   setActivePinia(createPinia());
+});
+
+describe('opening a file while editing', () => {
+  it('keeps edits made after the unsaved-changes check while the read is pending', async () => {
+    const store = useEditorStore();
+    store.loadFile('A', '/tmp/a.md');
+    let finish!: (data: string) => void;
+    const started = new Promise<void>((resolveStarted) => {
+      mockedReadTextFile.mockImplementationOnce(() => new Promise<string>((resolve) => {
+        finish = resolve;
+        resolveStarted();
+      }));
+    });
+    const opening = loadFileFromPath(store, '/tmp/b.md');
+    await started;
+    store.updateContent('new edit while loading');
+    finish('B');
+    await opening;
+
+    expect(store.filePath).toBe('/tmp/a.md');
+    expect(store.content).toBe('new edit while loading');
+    expect(store.isDirty).toBe(true);
+  });
+
+  it('does not replace another tab selected while the read is pending', async () => {
+    const store = useEditorStore();
+    store.loadFile('A', '/tmp/a.md');
+    let finish!: (data: string) => void;
+    const started = new Promise<void>((resolveStarted) => {
+      mockedReadTextFile.mockImplementationOnce(() => new Promise<string>((resolve) => {
+        finish = resolve;
+        resolveStarted();
+      }));
+    });
+    const opening = loadFileFromPath(store, '/tmp/b.md');
+    await started;
+    store.addTab({ content: 'C', filePath: '/tmp/c.md' });
+    finish('B');
+    await opening;
+
+    expect(store.filePath).toBe('/tmp/c.md');
+    expect(store.content).toBe('C');
+  });
+
+  it('lets the latest open request win even if the older read finishes first', async () => {
+    const store = useEditorStore();
+    const finishes: Array<(data: string) => void> = [];
+    const read = () => new Promise<string>((resolve) => { finishes.push(resolve); });
+    mockedReadTextFile.mockImplementationOnce(read).mockImplementationOnce(read);
+    const first = loadFileFromPath(store, '/tmp/first.md');
+    await Promise.resolve();
+    const second = loadFileFromPath(store, '/tmp/second.md');
+    await Promise.resolve();
+    finishes[0]('first');
+    await first;
+    finishes[1]('second');
+    await second;
+
+    expect(store.filePath).toBe('/tmp/second.md');
+    expect(store.content).toBe('second');
+  });
 });
 
 // Open/Save dialogs are Rust commands (`pick_document` / `pick_save_path`)
@@ -116,6 +179,79 @@ describe('saveFile', () => {
 });
 
 describe('saveFileAs', () => {
+  it('refuses to overwrite a file already bound to another tab', async () => {
+    const store = useEditorStore();
+    store.loadFile('A', '/tmp/a.md');
+    const idA = store.activeTabId;
+    store.addTab({ filePath: '/tmp/b.md', content: 'unsaved B', isDirty: true });
+    store.setActiveTab(idA);
+    vi.mocked(invoke).mockResolvedValueOnce('/tmp/b.md');
+
+    expect(await saveFileAs(store)).toBe(false);
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(store.tabs.map((tab) => tab.filePath)).toEqual(['/tmp/a.md', '/tmp/b.md']);
+    expect(message).toHaveBeenCalled();
+  });
+
+  it('refuses a target already open in another window', async () => {
+    const store = useEditorStore();
+    store.updateContent('draft');
+    vi.mocked(invoke).mockResolvedValueOnce('/tmp/other.md').mockResolvedValueOnce(true);
+    expect(await saveFileAs(store)).toBe(false);
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(store.filePath).toBeNull();
+    expect(store.isDirty).toBe(true);
+  });
+
+  it('makes a concurrent open wait for Save As and then focus the same buffer', async () => {
+    const store = useEditorStore();
+    useSettingsStore().setDocumentMode('tabs');
+    store.updateContent('draft');
+    const id = store.activeTabId;
+    vi.mocked(invoke).mockResolvedValueOnce('/tmp/copy.md').mockResolvedValueOnce(false);
+    let finish!: () => void;
+    const started = new Promise<void>((resolveStarted) => {
+      mockedWriteTextFile.mockImplementationOnce(() => new Promise<void>((resolve) => {
+        finish = resolve;
+        resolveStarted();
+      }));
+    });
+    const saving = saveFileAs(store);
+    await started;
+    const opening = requestOpenFromPath(store, '/tmp/copy.md');
+    finish();
+    await Promise.all([saving, opening]);
+
+    expect(store.tabs).toHaveLength(1);
+    expect(store.activeTabId).toBe(id);
+    expect(store.filePath).toBe('/tmp/copy.md');
+    expect(readTextFile).not.toHaveBeenCalled();
+  });
+
+  it('does not duplicate a file when an earlier open finishes after Save As binds it', async () => {
+    const store = useEditorStore();
+    useSettingsStore().setDocumentMode('tabs');
+    store.updateContent('draft');
+    vi.mocked(invoke).mockResolvedValueOnce(false);
+    let finishRead!: (data: string) => void;
+    const reading = new Promise<void>((resolveStarted) => {
+      mockedReadTextFile.mockImplementationOnce(() => new Promise<string>((resolve) => {
+        finishRead = resolve;
+        resolveStarted();
+      }));
+    });
+    const opening = requestOpenFromPath(store, '/tmp/copy.md');
+    await reading;
+    vi.mocked(invoke).mockResolvedValueOnce('/tmp/copy.md').mockResolvedValueOnce(false);
+    await saveFileAs(store);
+    finishRead('stale disk text');
+    await opening;
+
+    expect(store.tabs).toHaveLength(1);
+    expect(store.content).toBe('draft');
+    expect(store.filePath).toBe('/tmp/copy.md');
+  });
+
   it('keeps Save As bound to its original tab across both the dialog and the write', async () => {
     const store = useEditorStore();
     store.updateContent('draft A');
@@ -200,6 +336,34 @@ describe('saveFileAs', () => {
     expect(result).toBe(false);
     expect(message).toHaveBeenCalled();
   });
+});
+
+it('closes the original tab when another draft is selected during its save', async () => {
+  useSettingsStore().setDocumentMode('tabs');
+  const store = useEditorStore();
+  store.loadFile('A', '/tmp/a.md');
+  const target = store.activeTabId;
+  const draft = store.addTab({ content: 'B', isDirty: true });
+  store.setActiveTab(target);
+  store.updateContent('edited A');
+  vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('save');
+  let finish!: () => void;
+  const started = new Promise<void>((ready) => {
+    mockedWriteTextFile.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finish = resolve;
+      ready();
+    }));
+  });
+
+  const closing = requestCloseDocument(store);
+  await started;
+  store.setActiveTab(draft);
+  finish();
+  await closing;
+
+  expect(store.tabs.map((tab) => tab.id)).toEqual([draft]);
+  expect(store.content).toBe('B');
+  expect(store.isDirty).toBe(true);
 });
 
 describe('newFile', () => {

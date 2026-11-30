@@ -6,9 +6,9 @@ import { useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
 import { promptUnsavedChanges } from '../composables/useUnsavedPrompt';
 import { refreshWorkspaceTreeIfPathInside } from './workspaceService';
-import { basename, normalizePath } from '../utils/path';
+import { basename, isSamePath, normalizePath } from '../utils/path';
 import { showToast } from '../utils/toast';
-import { cancelPendingSave, flushPendingSave } from '../composables/useAutoSave';
+import { cancelPendingSave, flushPendingSave, scheduleTabAutoSave, withAutoSavePaused } from '../composables/useAutoSave';
 import { isMissingFileError } from './recentFilesService';
 import { applyLineEnding } from '../utils/lineEndings';
 import { writeDocumentFile } from './documentWriteService';
@@ -21,17 +21,34 @@ export { showToast };
 // which the JS plugin's automatic file-level grant doesn't cover.
 
 type EditorStore = ReturnType<typeof useEditorStore>;
+const openRequests = new WeakMap<EditorStore, symbol>();
+const saveAsTargets = new Map<string, Promise<void>>();
+
+/** Restoration and opens must not claim a path before Save As binds it. */
+export function pendingSaveAs(path: string): Promise<void> | undefined {
+  return saveAsTargets.get(normalizePath(path));
+}
+
+async function hasSaveAsConflict(store: EditorStore, id: string, path: string): Promise<boolean> {
+  if (!store.tabs.some((tab) => tab.id !== id && tab.filePath && isSamePath(tab.filePath, path))) return false;
+  await message('This file is already open in another tab. Close that tab before using Save As.', {
+    title: 'File already open', kind: 'warning',
+  });
+  return true;
+}
 
 /**
  * Resolves the 3-way unsaved-changes prompt.
  * Returns true when the caller may proceed, false when the user cancelled.
  */
-async function confirmCanProceed(store: EditorStore): Promise<boolean> {
-  if (!store.isDirty) return true;
+async function confirmCanProceed(store: EditorStore, id = store.activeTabId): Promise<boolean> {
+  const tab = store.tabs.find((candidate) => candidate.id === id);
+  if (!tab) return false;
+  if (!tab.isDirty) return true;
 
   const choice = await promptUnsavedChanges();
-  if (choice === 'cancel') return false;
-  if (choice === 'save') return await saveFile(store);
+  if (!store.tabs.includes(tab) || choice === 'cancel') return false;
+  if (choice === 'save') return await saveFile(store, id);
   return true; // discard
 }
 
@@ -87,9 +104,34 @@ async function focusWindowWithPath(path: string): Promise<boolean> {
 }
 
 export async function loadFileFromPath(store: EditorStore, path: string): Promise<void> {
+  const request = Symbol();
+  openRequests.set(store, request);
+  const tabId = store.activeTabId;
   try {
     if (!(await confirmCanProceed(store))) return;
-    const content = await readTextFile(path);
+    if (store.activeTabId !== tabId || openRequests.get(store) !== request) return;
+    const snapshot = { ...store.activeTab };
+    const saving = saveAsTargets.get(normalizePath(path));
+    if (saving) await saving;
+    let content = await readTextFile(path);
+    const savedDuringRead = pendingSaveAs(path);
+    if (savedDuringRead) {
+      await savedDuringRead;
+      content = await readTextFile(path);
+    }
+    if (openRequests.get(store) !== request) return;
+    const current = store.activeTab;
+    if (current.id !== snapshot.id || current.filePath !== snapshot.filePath
+      || current.content !== snapshot.content || current.lineEnding !== snapshot.lineEnding) {
+      showToast('Document changed while opening; open the file again');
+      return;
+    }
+    const alreadyOpen = store.tabs.find((tab) => tab.id !== snapshot.id && tab.filePath && isSamePath(tab.filePath, path));
+    if (alreadyOpen) {
+      store.setActiveTab(alreadyOpen.id);
+      await updateWindowTitle(store);
+      return;
+    }
     store.loadFile(content, path);
     useSettingsStore().addRecentFile(path);
     await updateWindowTitle(store);
@@ -98,10 +140,12 @@ export async function loadFileFromPath(store: EditorStore, path: string): Promis
   }
 }
 
-export async function saveFile(store: EditorStore): Promise<boolean> {
+export async function saveFile(store: EditorStore, id = store.activeTabId): Promise<boolean> {
   try {
-    const { id, filePath, content, lineEnding } = store.activeTab;
-    if (!filePath) return await saveFileAs(store);
+    const source = store.tabs.find((tab) => tab.id === id);
+    if (!source) return false;
+    const { filePath, content, lineEnding } = source;
+    if (!filePath) return await saveFileAs(store, id);
 
     // Written with the document's own ending; suppression records the exact
     // bytes so the watcher recognises this write as its own echo.
@@ -122,28 +166,50 @@ export async function saveFile(store: EditorStore): Promise<boolean> {
   }
 }
 
-export async function saveFileAs(store: EditorStore): Promise<boolean> {
+export async function saveFileAs(store: EditorStore, id = store.activeTabId): Promise<boolean> {
   try {
-    const { id, filePath, content, lineEnding } = store.activeTab;
+    const source = store.tabs.find((tab) => tab.id === id);
+    if (!source) return false;
+    const { filePath, content, lineEnding } = source;
     const path = await invoke<string | null>('pick_save_path', {
       defaultPath: filePath || 'untitled.md',
     });
     if (!path) return false;
     if (!store.tabs.some((t) => t.id === id && t.filePath === filePath)) return false;
+    const key = normalizePath(path);
+    if (await hasSaveAsConflict(store, id, path) || saveAsTargets.has(key)) return false;
+    // Reserve synchronously before further IPC. Opens of this path wait until
+    // the tab is rebound, so they cannot create a second buffer mid-write.
+    let release!: () => void;
+    const reserved = new Promise<void>((resolve) => { release = resolve; });
+    saveAsTargets.set(key, reserved);
 
-    const data = applyLineEnding(content, lineEnding);
-    if (filePath) cancelPendingSave(filePath);
-    cancelPendingSave(path);
-    await writeDocumentFile(path, data);
-    const tab = store.tabs.find((t) => t.id === id && t.filePath === filePath);
-    if (tab) tab.filePath = path;
-    const savedCurrentVersion = !!tab && tab.content === content && tab.lineEnding === lineEnding;
-    if (savedCurrentVersion) store.setTabDirty(id, false);
-    useSettingsStore().addRecentFile(path);
-    await updateWindowTitle(store);
-    await refreshWorkspaceTreeIfPathInside(path);
-    showToast('File saved');
-    return savedCurrentVersion;
+    try {
+      if ((!filePath || !isSamePath(filePath, path)) && await focusWindowWithPath(path)) return false;
+      if (await hasSaveAsConflict(store, id, path)) return false;
+      const persist = async () => {
+        if (!store.tabs.some((tab) => tab.id === id && tab.filePath === filePath)) return false;
+        const data = applyLineEnding(content, lineEnding);
+        cancelPendingSave(path);
+        await writeDocumentFile(path, data);
+        const tab = store.tabs.find((t) => t.id === id && t.filePath === filePath);
+        if (tab) tab.filePath = path;
+        const savedCurrentVersion = !!tab && tab.content === content && tab.lineEnding === lineEnding;
+        if (savedCurrentVersion) store.setTabDirty(id, false);
+        scheduleTabAutoSave(id);
+        useSettingsStore().addRecentFile(path);
+        await updateWindowTitle(store);
+        await refreshWorkspaceTreeIfPathInside(path);
+        showToast('File saved');
+        return savedCurrentVersion;
+      };
+      // Keystrokes during the write belong to the copy. Do not let a timer
+      // capture the old path while the new file is still being written.
+      return filePath ? await withAutoSavePaused(filePath, persist) : await persist();
+    } finally {
+      if (saveAsTargets.get(key) === reserved) saveAsTargets.delete(key);
+      release();
+    }
   } catch (e) {
     await showError('Failed to save file', e);
     return false;
@@ -151,15 +217,14 @@ export async function saveFileAs(store: EditorStore): Promise<boolean> {
 }
 
 export async function newFile(store: EditorStore): Promise<void> {
-  if (!(await confirmCanProceed(store))) return;
-  store.reset();
+  const target = store.activeTab;
+  if (!(await confirmCanProceed(store, target.id)) || !store.tabs.includes(target)) return;
+  store.loadTabFile(target.id, '', null);
   await updateWindowTitle(store);
 }
 
 export async function closeFile(store: EditorStore): Promise<void> {
-  if (!(await confirmCanProceed(store))) return;
-  store.reset();
-  await updateWindowTitle(store);
+  await newFile(store);
 }
 
 // ── Mode-aware document ops ───────────────────────────────────────────────────
@@ -193,6 +258,8 @@ export async function requestOpenDocument(store: EditorStore): Promise<void> {
 
 export async function requestOpenFromPath(store: EditorStore, path: string): Promise<void> {
   const settings = useSettingsStore();
+  const saving = saveAsTargets.get(normalizePath(path));
+  if (saving) await saving;
 
   // Flush any pending auto-save before switching documents.
   if (settings.autoSave) await flushPendingSave();
@@ -213,6 +280,19 @@ export async function requestOpenFromPath(store: EditorStore, path: string): Pro
     if (await focusWindowWithPath(path)) return;
     try {
       const content = await readTextFile(path);
+      // Another open or Save As may have claimed this path during the read.
+      const pendingSaveAs = saveAsTargets.get(normalized);
+      if (pendingSaveAs) {
+        await pendingSaveAs;
+        await requestOpenFromPath(store, path);
+        return;
+      }
+      const openedWhileReading = store.tabs.find((tab) => tab.filePath && isSamePath(tab.filePath, path));
+      if (openedWhileReading) {
+        store.setActiveTab(openedWhileReading.id);
+        await updateWindowTitle(store);
+        return;
+      }
       if (isActiveTabEmpty(store)) {
         store.loadFile(content, path);
       } else {
@@ -283,17 +363,15 @@ export async function requestOpenInNewWindow(path: string): Promise<void> {
  */
 export async function requestCloseDocument(store: EditorStore): Promise<void> {
   const settings = useSettingsStore();
-
-  // Flush any pending auto-save before closing.
+  const target = store.activeTab;
+  const closeTab = settings.documentMode === 'tabs';
   if (settings.autoSave) await flushPendingSave();
+  if (!store.tabs.includes(target) || !(await confirmCanProceed(store, target.id))) return;
+  if (!store.tabs.includes(target)) return;
 
-  if (settings.documentMode === 'tabs' && store.tabCount > 1) {
-    if (!(await confirmCanProceed(store))) return;
-    store.closeTab(store.activeTabId);
-    await updateWindowTitle(store);
-  } else {
-    await closeFile(store);
-  }
+  if (closeTab) store.closeTab(target.id);
+  else store.loadTabFile(target.id, '', null);
+  await updateWindowTitle(store);
 }
 
 export async function updateWindowTitle(store: EditorStore): Promise<void> {

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import { writeTextFile } from '@tauri-apps/plugin-fs';
+import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { invoke } from '@tauri-apps/api/core';
 import { hasPendingSave, flushPendingSave, useAutoSave } from './useAutoSave';
 import { useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
-import { saveFile } from '../services/fileService';
+import { saveFile, saveFileAs } from '../services/fileService';
+import { mockFs, setMockFile } from '../mock-tauri';
 
 describe('hasPendingSave', () => {
   it('returns false initially', () => {
@@ -128,6 +130,46 @@ describe('flushPendingSave with a write in flight', () => {
   describe('writes started by the debounce timer', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
+
+    it('saves edits made during Save As at the new path without modifying the original', async () => {
+      vi.mocked(writeTextFile).mockImplementation((path, data) => mockFs.writeTextFile(String(path), data));
+      await pendingEdit();
+      setMockFile('/tmp/note.md', 'original');
+      vi.mocked(invoke).mockResolvedValueOnce('/tmp/copy.md').mockResolvedValueOnce(false);
+      let finish!: () => void;
+      const started = new Promise<void>((resolveStarted) => {
+        vi.mocked(writeTextFile).mockImplementationOnce(async (path, data) => {
+          resolveStarted();
+          await new Promise<void>((resolve) => { finish = resolve; });
+          await mockFs.writeTextFile(String(path), data);
+        });
+      });
+      const saving = saveFileAs(useEditorStore());
+      await started;
+      useEditorStore().updateContent('latest copy text');
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(1500);
+      finish();
+      await saving;
+      await flushPendingSave();
+
+      expect(await readTextFile('/tmp/note.md')).toBe('original');
+      expect(await readTextFile('/tmp/copy.md')).toBe('latest copy text');
+      expect(useEditorStore().isDirty).toBe(false);
+    });
+
+    it('resumes auto-saving the original if Save As fails', async () => {
+      vi.mocked(writeTextFile).mockImplementation((path, data) => mockFs.writeTextFile(String(path), data));
+      await pendingEdit();
+      setMockFile('/tmp/note.md', 'original');
+      vi.mocked(invoke).mockResolvedValueOnce('/tmp/copy.md').mockResolvedValueOnce(false);
+      vi.mocked(writeTextFile).mockRejectedValueOnce(new Error('Disk full'));
+      expect(await saveFileAs(useEditorStore())).toBe(false);
+      await flushPendingSave();
+
+      expect(useEditorStore().filePath).toBe('/tmp/note.md');
+      expect(await readTextFile('/tmp/note.md')).toBe('edited');
+    });
 
     it('joins a timed write even after its pending entry has been removed', async () => {
       let finish!: () => void;

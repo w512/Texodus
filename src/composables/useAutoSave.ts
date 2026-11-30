@@ -18,7 +18,7 @@ import { useSettingsStore } from '../stores/settings';
 import { showToast } from '../utils/toast';
 import { isSameOrInside, isSamePath, normalizePath } from '../utils/path';
 import { applyLineEnding, type LineEnding } from '../utils/lineEndings';
-import { writeDocumentFile } from '../services/documentWriteService';
+import { waitForDocumentWrites, writeDocumentFile } from '../services/documentWriteService';
 
 type EditorStore = ReturnType<typeof useEditorStore>;
 
@@ -71,6 +71,14 @@ function isPaused(path: string): boolean {
   return [...pausedPaths.keys()].some((root) => isSameOrInside(path, root));
 }
 
+/** Re-evaluate a document after Save As changes its path, including inactive
+ *  or previously untitled tabs whose content watcher cannot see that change. */
+export function scheduleTabAutoSave(id: string): void {
+  if (!useSettingsStore().autoSave) return;
+  const tab = useEditorStore().tabs.find((candidate) => candidate.id === id);
+  if (tab?.filePath && tab.isDirty) scheduleSave(tab.filePath, tab.id, tab.content, tab.lineEnding);
+}
+
 /** Stop old-path writes before a file/folder mutation. Resume dirty documents
  *  afterwards, using their current paths; cancellation resumes the originals. */
 export async function withAutoSavePaused<T>(path: string, operation: () => Promise<T>): Promise<T> {
@@ -87,6 +95,7 @@ export async function withAutoSavePaused<T>(path: string, operation: () => Promi
     await Promise.all([...inFlight.entries()]
       .filter(([, entry]) => isSameOrInside(entry.path, path))
       .map(([saving]) => saving));
+    await waitForDocumentWrites(path);
     return await operation();
   } finally {
     const count = pausedPaths.get(key)! - 1;
