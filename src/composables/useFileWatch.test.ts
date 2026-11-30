@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { defineComponent, h } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
-import { watch as watchFs, type WatchEvent } from '@tauri-apps/plugin-fs';
+import { readTextFile, watch as watchFs, type WatchEvent } from '@tauri-apps/plugin-fs';
 import { setMockFile } from '../mock-tauri';
 import { useEditorStore, type Tab } from '../stores/editor';
 import { mtimeValue, uniqueOpenPaths, useFileWatch, watchedDirectory } from './useFileWatch';
+import { useSettingsStore } from '../stores/settings';
+import { flushPendingSave, useAutoSave } from './useAutoSave';
 import { promptUnsavedChanges } from './useUnsavedPrompt';
 
 vi.mock('./useUnsavedPrompt', () => ({
@@ -43,7 +45,7 @@ describe('file watcher helpers', () => {
 });
 
 describe('useFileWatch', () => {
-  async function mountWatcher(content: string, dirty: boolean) {
+  async function mountWatcher(content: string, dirty: boolean, autoSave = false) {
     const store = useEditorStore();
     store.loadFile(content, '/docs/note.md');
     store.setDirty(dirty);
@@ -58,6 +60,10 @@ describe('useFileWatch', () => {
     const Host = defineComponent({
       setup() {
         useFileWatch(store);
+        if (autoSave) {
+          useSettingsStore().autoSave = true;
+          useAutoSave(store);
+        }
         return () => h('div');
       },
     });
@@ -139,6 +145,33 @@ describe('useFileWatch', () => {
     }));
     expect(store.content).toBe('external');
     expect(store.isDirty).toBe(false);
+    wrapper.unmount();
+  });
+
+  it.each(['discard', 'save'] as const)('applies %s to the conflicted document after switching tabs', async (choice) => {
+    const path = '/docs/note.md';
+    setMockFile(path, 'external');
+    const { store, wrapper, emitWatchEvent } = await mountWatcher('original', false, true);
+    const target = store.activeTab;
+    store.updateContent('local');
+    await flushPromises();
+
+    let answer!: (value: typeof choice) => void;
+    vi.mocked(promptUnsavedChanges).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    emitWatchEvent({ type: 'any', paths: [path], attrs: {} } as WatchEvent);
+    await flushPromises();
+    const draft = store.addTab({ content: 'unrelated draft', isDirty: true });
+    await flushPendingSave();
+    expect(await readTextFile(path)).toBe('external');
+    answer(choice);
+    await flushPromises();
+    await flushPendingSave();
+
+    const expected = choice === 'discard' ? 'external' : 'local';
+    expect(await readTextFile(path)).toBe(expected);
+    expect(target.content).toBe(expected);
+    expect(target.isDirty).toBe(false);
+    expect(store.activeTab).toMatchObject({ id: draft, content: 'unrelated draft', filePath: null, isDirty: true });
     wrapper.unmount();
   });
 });

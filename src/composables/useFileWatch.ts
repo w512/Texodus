@@ -3,6 +3,7 @@ import { readTextFile, stat, watch as watchFs, type UnwatchFn } from '@tauri-app
 import { useEditorStore, type Tab } from '../stores/editor';
 import { basename, dirname, isSamePath, normalizePath } from '../utils/path';
 import { promptUnsavedChanges, whenPromptsIdle } from './useUnsavedPrompt';
+import { withAutoSavePaused } from './useAutoSave';
 import { saveFile, showToast, updateWindowTitle } from '../services/fileService';
 import { wasWrittenWithContent } from '../utils/writeSuppression';
 import { detectLineEnding, normalizeLineEndings } from '../utils/lineEndings';
@@ -125,38 +126,38 @@ export function useFileWatch(store: EditorStore): void {
         // minutes. Wait for it, then re-read the tab: that flow may already
         // have saved or reloaded this file, and a stale conflict prompt over an
         // already-resolved conflict is pure noise.
-        await whenPromptsIdle();
-        const fresh = store.tabs.find((candidate) => candidate.id === id && matchesPath(candidate));
-        if (!fresh) continue;
-        if (fresh.content === diskContent) {
-          store.setTabLineEnding(id, diskLineEnding);
-          if (fresh.isDirty) store.setTabDirty(id, false);
-          continue;
-        }
-        if (!fresh.isDirty) {
-          store.loadTabFile(id, diskRaw, path);
-          showToast(`${basename(path)} reloaded`);
-          continue;
-        }
+        await withAutoSavePaused(path, async () => {
+          await whenPromptsIdle();
+          const fresh = store.tabs.find((candidate) => candidate.id === id && matchesPath(candidate));
+          if (!fresh) return;
+          if (fresh.content === diskContent) {
+            store.setTabLineEnding(id, diskLineEnding);
+            if (fresh.isDirty) store.setTabDirty(id, false);
+            return;
+          }
+          if (!fresh.isDirty) {
+            return; // A save or reload already resolved the conflict.
+          }
 
-        store.setActiveTab(id);
-        const choice = await promptUnsavedChanges({
-          title: 'File changed on disk',
-          body: `${basename(path)} was changed outside Texodus, while you have unsaved local changes. What do you want to do?`,
-          cancelLabel: 'Keep Local',
-          discardLabel: 'Reload',
-          saveLabel: 'Overwrite',
+          store.setActiveTab(id);
+          const choice = await promptUnsavedChanges({
+            title: 'File changed on disk',
+            body: `${basename(path)} was changed outside Texodus, while you have unsaved local changes. What do you want to do?`,
+            cancelLabel: 'Keep Local',
+            discardLabel: 'Reload',
+            saveLabel: 'Overwrite',
+          });
+
+          if (!store.tabs.includes(fresh) || !matchesPath(fresh)) return;
+          if (choice === 'discard') {
+            store.loadTabFile(id, diskRaw, path);
+            showToast(`${basename(path)} reloaded`);
+          } else if (choice === 'save') {
+            await saveFile(store, id);
+          } else {
+            showToast('Kept local changes');
+          }
         });
-
-        if (choice === 'discard') {
-          store.loadFile(diskRaw, path);
-          showToast(`${basename(path)} reloaded`);
-        } else if (choice === 'save') {
-          await saveFile(store);
-          knownDiskVersionByPath.set(path, await getDiskFingerprint(path) ?? `content:${store.diskContent}`);
-        } else {
-          showToast('Kept local changes');
-        }
       }
 
       await updateWindowTitle(store);
