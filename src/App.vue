@@ -80,7 +80,7 @@ import { useFileWatch } from './composables/useFileWatch';
 import { useWorkspaceWatch } from './composables/useWorkspaceWatch';
 import { useAutoSave, flushPendingSave } from './composables/useAutoSave';
 import { cleanupTauriEventListeners } from './utils/tauriEventCleanup';
-import { restoreSession, useSessionRestore } from './composables/useSessionRestore';
+import { useSessionRestore } from './composables/useSessionRestore';
 import { openRememberedWorkspaceFolder, refreshWorkspaceTree } from './services/workspaceService';
 import { useWorkspaceStore } from './stores/workspace';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -97,7 +97,7 @@ const { getEditorView } = useMarkdownPreview();
 useFileWatch(editorStore);
 useWorkspaceWatch();
 useAutoSave(editorStore);
-useSessionRestore(editorStore);
+const restoreTabs = useSessionRestore(editorStore);
 
 const handleFormat = (format: string) => applyFormat(format, getEditorView());
 
@@ -226,7 +226,7 @@ onMounted(async () => {
 
   // Restore tabs from previous session before draining pending files.
   try {
-    await restoreSession(editorStore);
+    await restoreTabs();
   } catch (e) {
     console.warn('Session restore failed:', e);
   }

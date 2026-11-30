@@ -11,6 +11,8 @@ import { readTextFile } from '@tauri-apps/plugin-fs';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
+import { isSamePath } from '../utils/path';
+import { pendingSaveAs } from '../services/fileService';
 
 type EditorStore = ReturnType<typeof useEditorStore>;
 
@@ -86,40 +88,84 @@ export async function restoreSession(store: EditorStore): Promise<void> {
   // replaces the initial blank tab — keyed on success, not on index, so a
   // missing first file doesn't leave a stray empty tab behind.
   let firstLoaded = false;
+  const blankTabId = store.activeTabId;
+  const isBlank = () => store.activeTabId === blankTabId && store.tabCount === 1
+    && !store.filePath && !store.isDirty && store.content === '';
+  let preserveSelection = !isBlank();
+  const snapshot = () => ({ active: store.activeTabId, tabs: store.tabs.map((tab) => ({ ...tab })) });
+  const changedSince = (before: ReturnType<typeof snapshot>) => before.active !== store.activeTabId
+    || before.tabs.length !== store.tabs.length
+    || before.tabs.some((tab, index) => {
+      const current = store.tabs[index];
+      return !current || current.id !== tab.id || current.content !== tab.content
+        || current.filePath !== tab.filePath || current.isDirty !== tab.isDirty
+        || current.lineEnding !== tab.lineEnding;
+    });
   for (const saved of session.tabs) {
+    const alreadyOpen = () => store.tabs.some((tab) => tab.filePath && isSamePath(tab.filePath, saved.filePath));
+    if (alreadyOpen()) continue;
+    const before = snapshot();
     try {
+      const saving = pendingSaveAs(saved.filePath);
+      if (saving) await saving;
+      preserveSelection ||= changedSince(before);
+      if (alreadyOpen()) continue;
       // fs/asset scope for restored files carries over from the session that
       // opened them (tauri-plugin-persisted-scope) — no re-grant needed.
-      const content = await readTextFile(saved.filePath);
-      if (!firstLoaded) {
-        store.loadFile(content, saved.filePath);
-        firstLoaded = true;
-      } else {
-        store.addTab({ content, filePath: saved.filePath, isDirty: false });
+      let content = await readTextFile(saved.filePath);
+      const savedDuringRead = pendingSaveAs(saved.filePath);
+      if (savedDuringRead) {
+        await savedDuringRead;
+        preserveSelection ||= changedSince(before);
+        if (alreadyOpen()) continue;
+        content = await readTextFile(saved.filePath);
       }
+      preserveSelection ||= changedSince(before);
+      if (alreadyOpen()) continue;
+      if (!firstLoaded && !preserveSelection && isBlank()) {
+        store.loadTabFile(blankTabId, content, saved.filePath);
+      } else {
+        const selected = store.activeTabId;
+        const id = store.addTab({ content, filePath: saved.filePath, isDirty: false });
+        if (preserveSelection) {
+          store.moveTab(id, ''); // Append in session order without moving the user's selection.
+          store.setActiveTab(selected);
+        }
+      }
+      firstLoaded = true;
     } catch {
+      preserveSelection ||= changedSince(before);
       // File may have been moved/deleted since last session — skip it.
     }
   }
 
   // Activate the previously active tab, if it was restored.
-  if (session.activeFilePath) {
-    const target = store.tabs.find((t) => t.filePath === session.activeFilePath);
+  if (session.activeFilePath && !preserveSelection) {
+    const target = store.tabs.find((t) => t.filePath && isSamePath(t.filePath, session.activeFilePath!));
     if (target) store.setActiveTab(target.id);
   }
 }
 
 /**
- * Installs a watcher that persists the session whenever tabs change.
- * Call in onMounted.
+ * Register the watcher during setup. The returned startup callback restores
+ * the saved tabs before enabling persistence of edits and tab changes.
  */
-export function useSessionRestore(store: EditorStore): void {
+export function useSessionRestore(store: EditorStore) {
+  let restored = false;
   watch(
     () => [
       store.tabs.map((t) => ({ filePath: t.filePath, isDirty: t.isDirty })),
       store.activeTabId,
     ],
-    () => saveSession(store),
+    () => { if (restored) saveSession(store); },
     { deep: true },
   );
+  return async () => {
+    try {
+      await restoreSession(store);
+    } finally {
+      restored = true;
+    }
+    saveSession(store);
+  };
 }
