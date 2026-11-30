@@ -71,7 +71,7 @@ import {
 } from './services/fileService';
 import { isSupportedDocument } from './utils/documentExtensions';
 import { basename, normalizePath, resolveLocalPath } from './utils/path';
-import { confirmReplaceExisting } from './services/workspaceFileOperations';
+import { replaceWorkspaceItem } from './services/workspaceFileOperations';
 import { applyFormat } from './composables/useFormatting';
 import { setupAppMenu } from './composables/useAppMenu';
 import { useMarkdownPreview } from './composables/useMarkdownPreview';
@@ -296,10 +296,8 @@ onMounted(async () => {
           // itself — fs::copy truncates the destination first, i.e. data loss.
           if (normalizePath(p) === normalizePath(dest)) continue;
           // copyFile silently overwrites; ask before replacing an existing item.
-          if (!(await confirmReplaceExisting(dest))) continue;
           try {
-            await copyFile(p, dest);
-            copied++;
+            if (await replaceWorkspaceItem(dest, () => copyFile(p, dest))) copied++;
           } catch (e) {
             console.warn('Failed to copy dropped file:', p, e);
           }
