@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
 import { useDocumentSearch } from '../composables/useDocumentSearch';
+import { isMac } from '../utils/platform';
 import SearchBar from './SearchBar.vue';
 
 vi.mock('../composables/useDocumentSearch', async () => {
@@ -114,7 +115,7 @@ describe('SearchBar', () => {
     expect(useDocumentSearch().setReplacement).toHaveBeenCalledWith('replacement');
 
     await wrapper.get('[title="Replace (Enter)"]').trigger('click');
-    await wrapper.get('[title="Replace all (Cmd/Ctrl+Enter)"]').trigger('click');
+    await wrapper.get(`[title="Replace all (${isMac ? '⌘Enter' : 'Ctrl+Enter'})"]`).trigger('click');
     expect(useDocumentSearch().replaceCurrent).toHaveBeenCalledOnce();
     expect(useDocumentSearch().replaceAll).toHaveBeenCalledOnce();
   });

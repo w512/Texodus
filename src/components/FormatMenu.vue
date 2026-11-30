@@ -8,27 +8,27 @@
       <div class="menu-item" @click="format('bold')">
         <span class="icon"><b>B</b></span>
         <span class="label">Bold</span>
-        <span class="shortcut">⌘B</span>
+        <span class="shortcut">{{ formatLabels.bold }}</span>
       </div>
       <div class="menu-item" @click="format('italic')">
         <span class="icon"><i style="font-family: serif">I</i></span>
         <span class="label">Italic</span>
-        <span class="shortcut">⌘I</span>
+        <span class="shortcut">{{ formatLabels.italic }}</span>
       </div>
       <div class="menu-item" @click="format('underline')">
         <span class="icon"><u>U</u></span>
         <span class="label">Underline</span>
-        <span class="shortcut">⌘U</span>
+        <span class="shortcut">{{ formatLabels.underline }}</span>
       </div>
       <div class="menu-item" @click="format('strikethrough')">
         <span class="icon"><s>S</s></span>
         <span class="label">Strikethrough</span>
-        <span class="shortcut">⇧⌘E</span>
+        <span class="shortcut">{{ formatLabels.strikethrough }}</span>
       </div>
       <div class="menu-item" @click="format('link')">
         <span class="icon">🔗</span>
         <span class="label">Link</span>
-        <span class="shortcut">^⇧L</span>
+        <span class="shortcut">{{ formatLabels.link }}</span>
       </div>
       <div class="menu-item" @click="format('image')">
         <span class="icon">🖼️</span>
@@ -38,7 +38,7 @@
       <div class="menu-item" @click="format('table')">
         <span class="icon">▦</span>
         <span class="label">Table</span>
-        <span class="shortcut">⌥⌘T</span>
+        <span class="shortcut">{{ formatLabels.table }}</span>
       </div>
       
       <div class="menu-divider"></div>
@@ -46,17 +46,17 @@
       <div class="menu-item" @click="format('list')">
         <span class="icon">•</span>
         <span class="label">Unordered List</span>
-        <span class="shortcut">^U</span>
+        <span class="shortcut">{{ formatLabels.list }}</span>
       </div>
       <div class="menu-item" @click="format('ordered_list')">
         <span class="icon">1.</span>
         <span class="label">Ordered List</span>
-        <span class="shortcut">^⇧U</span>
+        <span class="shortcut">{{ formatLabels.ordered_list }}</span>
       </div>
       <div class="menu-item" @click="format('task_list')">
         <span class="icon">☑</span>
         <span class="label">Task List</span>
-        <span class="shortcut">⇧⌘T</span>
+        <span class="shortcut">{{ formatLabels.task_list }}</span>
       </div>
       
       <div class="menu-divider"></div>
@@ -64,59 +64,59 @@
       <div class="menu-item" @click="format('blockquote')">
         <span class="icon">❞</span>
         <span class="label">Block Quote</span>
-        <span class="shortcut">⇧⌘B</span>
+        <span class="shortcut">{{ formatLabels.blockquote }}</span>
       </div>
       <div class="menu-item" @click="format('code')">
         <span class="icon">{}</span>
         <span class="label">Inline Code</span>
-        <span class="shortcut">⌘K</span>
+        <span class="shortcut">{{ formatLabels.code }}</span>
       </div>
       <div class="menu-item" @click="format('block_code')">
         <span class="icon">{ }</span>
         <span class="label">Block Code</span>
-        <span class="shortcut">⇧⌘K</span>
+        <span class="shortcut">{{ formatLabels.block_code }}</span>
       </div>
       <div class="menu-divider"></div>
       
       <div class="menu-item" @click="format('heading1')">
         <span class="icon">H<span class="sub">1</span></span>
         <span class="label">Heading 1</span>
-        <span class="shortcut">⌘1</span>
+        <span class="shortcut">{{ formatLabels.heading1 }}</span>
       </div>
       <div class="menu-item" @click="format('heading2')">
         <span class="icon">H<span class="sub">2</span></span>
         <span class="label">Heading 2</span>
-        <span class="shortcut">⌘2</span>
+        <span class="shortcut">{{ formatLabels.heading2 }}</span>
       </div>
       <div class="menu-item" @click="format('heading3')">
         <span class="icon">H<span class="sub">3</span></span>
         <span class="label">Heading 3</span>
-        <span class="shortcut">⌘3</span>
+        <span class="shortcut">{{ formatLabels.heading3 }}</span>
       </div>
       <div class="menu-item" @click="format('heading4')">
         <span class="icon">H<span class="sub">4</span></span>
         <span class="label">Heading 4</span>
-        <span class="shortcut">⌘4</span>
+        <span class="shortcut">{{ formatLabels.heading4 }}</span>
       </div>
       <div class="menu-item" @click="format('heading5')">
         <span class="icon">H<span class="sub">5</span></span>
         <span class="label">Heading 5</span>
-        <span class="shortcut">⌘5</span>
+        <span class="shortcut">{{ formatLabels.heading5 }}</span>
       </div>
       <div class="menu-item" @click="format('heading6')">
         <span class="icon">H<span class="sub">6</span></span>
         <span class="label">Heading 6</span>
-        <span class="shortcut">⌘6</span>
+        <span class="shortcut">{{ formatLabels.heading6 }}</span>
       </div>
       <div class="menu-item" @click="format('paragraph')">
         <span class="icon">¶</span>
         <span class="label">Paragraph</span>
-        <span class="shortcut">⇧⌘0</span>
+        <span class="shortcut">{{ formatLabels.paragraph }}</span>
       </div>
       <div class="menu-item" @click="format('horizontal_rule')">
         <span class="icon">☰</span>
         <span class="label">Horizontal Rule</span>
-        <span class="shortcut">⌥⌘R</span>
+        <span class="shortcut">{{ formatLabels.horizontal_rule }}</span>
       </div>
       <div class="menu-item" @click="format('table_of_contents')">
         <span class="icon">⋮≡</span>
@@ -128,6 +128,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatLabels } from '../utils/keyboardShortcuts';
 import { ref, onMounted, onUnmounted } from 'vue';
 
 const isOpen = ref(false);

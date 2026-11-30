@@ -1,6 +1,7 @@
 <template>
   <div
     ref="previewRef"
+    tabindex="-1"
     class="preview-content markdown-body"
     :style="{ fontFamily: settingsStore.previewFont, fontSize: settingsStore.fontSize + 'pt', lineHeight: String(settingsStore.lineHeight) }"
     @click="handleLinkClick"

@@ -14,7 +14,7 @@
         id="btn-sidebar"
         class="tb-btn icon-only"
         :class="{ active: sidebarVisible }"
-        :title="sidebarVisible ? 'Hide Sidebar (Cmd/Ctrl+Alt+B)' : 'Show Sidebar (Cmd/Ctrl+Alt+B)'"
+        :title="`${sidebarVisible ? 'Hide Sidebar' : 'Show Sidebar'} (${sidebarShortcut})`"
         @click="emit('toggle-sidebar')"
       >
         <span class="tb-icon" :style="{ '--icon': `url(${iconSidebar})` }"></span>
@@ -24,7 +24,7 @@
         id="btn-search"
         class="tb-btn icon-only"
         :class="{ active: searchOpen }"
-        :title="searchOpen ? 'Close Search (Cmd/Ctrl+F)' : 'Find (Cmd/Ctrl+F)'"
+        :title="searchOpen ? 'Close Search (Esc)' : `Find (${findShortcut})`"
         @click="toggleSearch"
       >
         <span class="tb-icon" :style="{ '--icon': `url(${iconSearch})` }"></span>
@@ -57,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMac } from '../utils/platform';
 import { computed } from 'vue';
 import SettingsMenu from './SettingsMenu.vue';
 import FormatMenu from './FormatMenu.vue';
@@ -92,6 +93,9 @@ const emit = defineEmits<{
 
 const { isOpen: searchOpen, open: openSearch, close: closeSearch } = useDocumentSearch();
 const toggleSearch = () => { if (searchOpen.value) closeSearch(); else openSearch(); };
+
+const sidebarShortcut = isMac ? '⌥⌘B' : 'Ctrl+Alt+B';
+const findShortcut = isMac ? '⌘F' : 'Ctrl+F';
 
 const layoutModes: { value: LayoutMode; label: string; icon: string }[] = [
   { value: 'split', label: 'Split View', icon: iconLayoutSplit },

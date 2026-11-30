@@ -80,7 +80,7 @@
           <button
             type="button"
             class="sb-btn sb-text-btn"
-            title="Replace all (Cmd/Ctrl+Enter)"
+            :title="isMac ? 'Replace all (⌘Enter)' : 'Replace all (Ctrl+Enter)'"
             :disabled="!matchCount || !canReplace"
             @click="replaceAll"
           >All</button>
@@ -103,6 +103,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMac } from '../utils/platform';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useDocumentSearch } from '../composables/useDocumentSearch';
 import { useSettingsStore } from '../stores/settings';

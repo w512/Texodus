@@ -1,56 +1,93 @@
 <template>
-  <Transition name="modal">
-    <div v-if="isOpen" class="modal-backdrop" @click.self="cancel">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="unsaved-title">
-        <h2 id="unsaved-title" class="modal-title">{{ options.title }}</h2>
-        <p class="modal-body">{{ options.body }}</p>
-        <div class="modal-actions">
-          <button ref="cancelBtn" class="btn btn-ghost" @click="cancel">{{ options.cancelLabel }}</button>
-          <button class="btn btn-ghost" @click="discard">{{ options.discardLabel }}</button>
-          <button class="btn btn-primary" @click="save">{{ options.saveLabel }}</button>
-        </div>
+  <dialog
+    ref="dialog"
+    class="modal-backdrop"
+    aria-labelledby="unsaved-title"
+    aria-describedby="unsaved-body"
+    @click.self="cancel"
+    @cancel.prevent="cancel"
+    @keydown.stop="onKey"
+  >
+    <div class="modal">
+      <h2 id="unsaved-title" class="modal-title">{{ options.title }}</h2>
+      <p id="unsaved-body" class="modal-body">{{ options.body }}</p>
+      <div class="modal-actions">
+        <button ref="cancelBtn" class="btn" :class="defaultCancel ? 'btn-primary' : 'btn-ghost'" @click="cancel">{{ options.cancelLabel }}</button>
+        <button ref="discardBtn" class="btn btn-ghost" @click="resolveUnsavedPrompt('discard')">{{ options.discardLabel }}</button>
+        <button ref="saveBtn" class="btn" :class="defaultCancel ? 'btn-ghost' : 'btn-primary'" @click="resolveUnsavedPrompt('save')">{{ options.saveLabel }}</button>
       </div>
     </div>
-  </Transition>
+  </dialog>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watchPostEffect } from 'vue';
 import { useUnsavedPromptState, resolveUnsavedPrompt } from '../composables/useUnsavedPrompt';
+import { useMarkdownPreview } from '../composables/useMarkdownPreview';
+import { useSettingsStore } from '../stores/settings';
 
 const { isOpen, options } = useUnsavedPromptState();
+const { getEditorView, getPreviewElement } = useMarkdownPreview();
+const settings = useSettingsStore();
+const dialog = ref<HTMLDialogElement | null>(null);
 const cancelBtn = ref<HTMLButtonElement | null>(null);
-
-const save = () => resolveUnsavedPrompt('save');
-const discard = () => resolveUnsavedPrompt('discard');
+const discardBtn = ref<HTMLButtonElement | null>(null);
+const saveBtn = ref<HTMLButtonElement | null>(null);
+const defaultCancel = computed(() => options.value.defaultChoice === 'cancel');
 const cancel = () => resolveUnsavedPrompt('cancel');
 
-watch(isOpen, async (open) => {
-  if (!open) return;
-  await nextTick();
-  cancelBtn.value?.focus();
+watchPostEffect(() => {
+  const element = dialog.value;
+  if (!element) return;
+
+  if (isOpen.value && !element.open) {
+    element.showModal();
+    (defaultCancel.value ? cancelBtn : saveBtn).value?.focus();
+  } else if (!isOpen.value && element.open) {
+    element.close();
+    if (settings.layoutMode === 'preview') getPreviewElement()?.focus({ preventScroll: true });
+    else getEditorView()?.focus();
+  }
 });
 
-const onKey = (e: KeyboardEvent) => {
-  if (!isOpen.value) return;
-  if (e.key === 'Escape') { e.preventDefault(); cancel(); }
-  else if (e.key === 'Enter') { e.preventDefault(); save(); }
-};
-
-onMounted(() => window.addEventListener('keydown', onKey, true));
-onUnmounted(() => window.removeEventListener('keydown', onKey, true));
+function onKey(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    cancel();
+  } else if (event.key === 'Tab') {
+    event.preventDefault();
+    const buttons = [cancelBtn.value, discardBtn.value, saveBtn.value];
+    const index = buttons.findIndex((button) => button === document.activeElement);
+    const next = (index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  }
+  // Enter and Space use the focused button's native activation.
+}
 </script>
 
 <style scoped>
 .modal-backdrop {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.modal-backdrop[open] {
+  display: grid;
+  place-items: center;
+}
+
+.modal-backdrop::backdrop {
   background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(2px);
-  z-index: 9998;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .modal {
@@ -108,12 +145,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true));
 }
 .btn-primary:hover { filter: brightness(1.08); }
 
-.modal-enter-active,
-.modal-leave-active { transition: opacity 0.18s ease; }
-.modal-enter-active .modal,
-.modal-leave-active .modal { transition: transform 0.18s ease, opacity 0.18s ease; }
-.modal-enter-from,
-.modal-leave-to { opacity: 0; }
-.modal-enter-from .modal,
-.modal-leave-to .modal { transform: translateY(8px) scale(0.97); opacity: 0; }
+.btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
 </style>

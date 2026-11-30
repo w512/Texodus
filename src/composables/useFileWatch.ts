@@ -141,6 +141,7 @@ export function useFileWatch(store: EditorStore): void {
 
           store.setActiveTab(id);
           const choice = await promptUnsavedChanges({
+            defaultChoice: 'cancel',
             title: 'File changed on disk',
             body: `${basename(path)} was changed outside Texodus, while you have unsaved local changes. What do you want to do?`,
             cancelLabel: 'Keep Local',

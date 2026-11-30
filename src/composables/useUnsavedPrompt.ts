@@ -3,6 +3,7 @@ import { ref, readonly } from 'vue';
 export type UnsavedChoice = 'save' | 'discard' | 'cancel';
 
 export interface UnsavedPromptOptions {
+  defaultChoice?: 'save' | 'cancel';
   title?: string;
   body?: string;
   saveLabel?: string;
@@ -11,6 +12,7 @@ export interface UnsavedPromptOptions {
 }
 
 const DEFAULT_OPTIONS: Required<UnsavedPromptOptions> = {
+  defaultChoice: 'save',
   title: 'Unsaved changes',
   body: 'You have unsaved changes. Save them before continuing?',
   saveLabel: 'Save',
