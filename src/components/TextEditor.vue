@@ -4,7 +4,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { useEditorStore } from '../stores/editor';
+import { type Tab, useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
 import { useMarkdownPreview } from '../composables/useMarkdownPreview';
 import { useResolvedTheme } from '../composables/useResolvedTheme';
@@ -29,8 +29,8 @@ let view: EditorView | null = null;
 // Saved CodeMirror states for tabs that aren't currently in the view. The
 // active tab's state lives in `view.state`; inactive tabs dehydrate here so
 // switching back restores undo history, selection, and scroll position.
-const tabStates = new Map<string, EditorState>();
-let lastActiveTabId: string | null = null;
+const tabStates = new Map<Tab, EditorState>();
+let lastActiveTab: Tab | null = null;
 
 const SCROLL_HIDE_DELAY = 1200;
 let scrollHideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -71,23 +71,22 @@ onMounted(() => {
     onChange: (value) => editorStore.updateContent(value),
     onScroll: handleScroll,
   });
-  lastActiveTabId = editorStore.activeTabId;
+  lastActiveTab = editorStore.activeTab;
   setEditorView(view);
 });
 
-// Unified handler for tab switches and external content updates. A tab switch
-// is detected by a change in activeTabId; everything else is treated as an
-// in-place content sync for the current tab (e.g. file reload).
+// Opening a different file in the same tab creates a new document object.
 watch(
-  () => [editorStore.activeTabId, editorStore.content] as const,
-  ([newId, newContent]) => {
+  () => [editorStore.activeTab, editorStore.content] as const,
+  ([tab, newContent]) => {
     if (!view) return;
 
-    if (lastActiveTabId !== null && lastActiveTabId !== newId) {
-      // Tab switch: dehydrate the previous tab's state, rehydrate the target.
-      tabStates.set(lastActiveTabId, view.state);
-      const cached = tabStates.get(newId);
-      tabStates.delete(newId);
+    if (lastActiveTab !== tab) {
+      if (lastActiveTab && editorStore.tabs.includes(lastActiveTab)) {
+        tabStates.set(lastActiveTab, view.state);
+      }
+      const cached = tabStates.get(tab);
+      tabStates.delete(tab);
       const target = cached?.doc.toString() === newContent
         ? cached
         : buildStateForContent(newContent);
@@ -101,17 +100,17 @@ watch(
         });
       }
     }
-    lastActiveTabId = newId;
+    lastActiveTab = tab;
   },
 );
 
 // Prune cached states for closed tabs so they don't pin memory.
 watch(
-  () => editorStore.tabs.map((t) => t.id).join('|'),
+  () => editorStore.tabs.slice(),
   () => {
-    const live = new Set(editorStore.tabs.map((t) => t.id));
-    for (const id of tabStates.keys()) {
-      if (!live.has(id)) tabStates.delete(id);
+    const live = new Set(editorStore.tabs);
+    for (const tab of tabStates.keys()) {
+      if (!live.has(tab)) tabStates.delete(tab);
     }
   },
 );
@@ -132,8 +131,8 @@ watch(
     if (!view) return;
     const opts = currentThemeOpts();
     reconfigureTheme(view, opts);
-    for (const [id, st] of tabStates) {
-      tabStates.set(id, reconfigureThemeOnState(st, opts));
+    for (const [tab, st] of tabStates) {
+      tabStates.set(tab, reconfigureThemeOnState(st, opts));
     }
   },
 );

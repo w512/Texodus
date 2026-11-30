@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia';
 import {
   applyLineEnding,
-  defaultLineEnding,
   detectLineEnding,
   normalizeLineEndings,
   type LineEnding,
@@ -110,26 +109,23 @@ export const useEditorStore = defineStore('editor', {
     },
     /** Takes the file's *raw* text: the ending is recorded, the buffer is LF. */
     loadFile(content: string, path: string | null) {
-      const tab = this.activeTab;
-      tab.lineEnding = detectLineEnding(content);
-      tab.content = normalizeLineEndings(content);
-      tab.filePath = path;
-      tab.isDirty = false;
+      this.loadTabFile(this.activeTabId, content, path);
     },
     loadTabFile(id: string, content: string, path: string | null) {
-      const tab = this.tabs.find((t) => t.id === id);
-      if (!tab) return;
+      const index = this.tabs.findIndex((tab) => tab.id === id);
+      if (index < 0) return;
+      const tab = this.tabs[index];
+      if (path === null || tab.filePath !== path) {
+        // Keep the tab slot while giving the new document its own editor history.
+        this.tabs[index] = createTab({ id, content, filePath: path });
+        return;
+      }
       tab.lineEnding = detectLineEnding(content);
       tab.content = normalizeLineEndings(content);
-      tab.filePath = path;
       tab.isDirty = false;
     },
     reset() {
-      const tab = this.activeTab;
-      tab.content = '';
-      tab.filePath = null;
-      tab.isDirty = false;
-      tab.lineEnding = defaultLineEnding();
+      this.loadTabFile(this.activeTabId, '', null);
     },
     /**
      * Appends a new tab right after the active one and switches focus to it.
@@ -181,12 +177,7 @@ export const useEditorStore = defineStore('editor', {
 
       if (this.tabs.length === 1) {
         // Last tab — fall back to in-place reset.
-        const tab = this.tabs[0];
-        tab.content = '';
-        tab.filePath = null;
-        tab.isDirty = false;
-        tab.lineEnding = defaultLineEnding();
-        this.activeTabId = tab.id;
+        this.reset();
         return;
       }
 
