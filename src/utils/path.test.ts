@@ -8,7 +8,27 @@ import {
   isSamePath,
   normalizePath,
   resolveLocalPath,
+  resolveLocalImagePath,
 } from './path';
+
+describe('local image URL paths', () => {
+  it('decodes URL escapes once and strips suffixes before decoding', () => {
+    expect(resolveLocalImagePath('/docs', 'my%20photo.png')).toBe('/docs/my photo.png');
+    expect(resolveLocalImagePath('/docs', 'my%23photo.png?v=1#part')).toBe('/docs/my#photo.png');
+    expect(resolveLocalImagePath('/docs', 'literal%2520.png')).toBe('/docs/literal%20.png');
+    expect(resolveLocalImagePath('/docs', '%D1%84%D0%BE%D1%82%D0%BE.png')).toBe('/docs/фото.png');
+    expect(resolveLocalImagePath('', 'C:/Docs/my%20photo.png')).toBe('C:/Docs/my photo.png');
+  });
+
+  it('keeps remote/data sources separate and requires a base for relative images', () => {
+    expect(resolveLocalImagePath('/docs', 'https://example.com/my%20photo.png')).toBeNull();
+    expect(resolveLocalImagePath('/docs', '//example.com/my%20photo.png')).toBeNull();
+    expect(resolveLocalImagePath('/docs', 'data:image/png;base64,AA')).toBeNull();
+    expect(resolveLocalImagePath('', 'relative.png')).toBeNull();
+    expect(resolveLocalImagePath('/docs', '#fragment')).toBeNull();
+    expect(resolveLocalImagePath('/docs', 'bad%name.png')).toBe('/docs/bad%name.png');
+  });
+});
 
 describe('basename', () => {
   it('strips Unix directories', () => {

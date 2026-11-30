@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { useEditorStore } from '../stores/editor';
 import MarkdownPreview from './MarkdownPreview.vue';
+import { convertFileSrc } from '@tauri-apps/api/core';
 
 // The heavy render extras are irrelevant to link handling and pull in large
 // lazy chunks.
@@ -31,6 +32,14 @@ async function mountPreview(markdown: string) {
   await flushPromises();
   return wrapper;
 }
+
+describe('local image URL decoding', () => {
+  it('converts the decoded filename to an asset URL', async () => {
+    const wrapper = await mountPreview('![photo](my%20photo.png)');
+    expect(convertFileSrc).toHaveBeenCalledWith('/docs/my photo.png');
+    wrapper.unmount();
+  });
+});
 
 describe('in-page anchors', () => {
   it('scrolls to the heading a table-of-contents link points at', async () => {

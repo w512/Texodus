@@ -55,6 +55,22 @@ export function hasUrlScheme(value: string): boolean {
   return /^[a-z][a-z0-9+\-.]+:/i.test(value);
 }
 
+/** Image sources are URLs, unlike filesystem paths passed to resolveLocalPath.
+ *  Strip URL suffixes before decoding so %23/%3F remain part of a filename. */
+export function resolveLocalImagePath(baseDir: string, src: string): string | null {
+  if (!src || src.startsWith('//') || hasUrlScheme(src)) return null;
+  const raw = src.split(/[?#]/, 1)[0];
+  if (!raw) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(raw);
+  } catch {
+    path = raw;
+  }
+  if (hasUrlScheme(path) || (!isAbsolutePath(path) && !baseDir)) return null;
+  return resolveLocalPath(baseDir, path);
+}
+
 /**
  * Joins `target` against `baseDir` and collapses `.` / `..` segments.
  * Always returns forward-slash separators — Tauri's asset protocol accepts

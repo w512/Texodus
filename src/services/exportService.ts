@@ -7,7 +7,7 @@ import { renderMermaidBlocks, renderMermaidSvg } from "./mermaidRenderer";
 import { highlightExportCode, highlightExportCodeBlocks } from "./exportCodeHighlighter";
 import { collectHeadingAnchors, type HeadingAnchors } from "./tableOfContents";
 import { anchorFragment } from "../utils/headingSlug";
-import { dirname, hasUrlScheme, isAbsolutePath, resolveLocalPath } from "../utils/path";
+import { dirname, resolveLocalImagePath } from "../utils/path";
 import { showToast } from "../utils/toast";
 import { applyLineEnding, defaultLineEnding } from '../utils/lineEndings';
 import { inlineMathSlot, registerInlineMath, renderPdfWithInlineMath, type InlineMath } from './pdfInlineMath';
@@ -144,9 +144,8 @@ async function inlineLocalImages(container: HTMLElement, filePath: string | null
   await Promise.all(
     images.map(async (img) => {
       const src = img.getAttribute("src");
-      if (!src || hasUrlScheme(src)) return;
-      if (!isAbsolutePath(src) && !baseDir) return;
-      const abs = resolveLocalPath(baseDir, src);
+      const abs = src ? resolveLocalImagePath(baseDir, src) : null;
+      if (!abs) return;
       const ext = abs.split(".").pop()?.toLowerCase() ?? "";
       const mime = IMAGE_MIME_TYPES[ext];
       if (!mime) return;
@@ -378,9 +377,8 @@ async function preRenderImages(
 ): Promise<void> {
   for (const token of imageTokens) {
     const src = token.href;
-    if (!src || hasUrlScheme(src)) continue;
-    if (!isAbsolutePath(src) && !baseDir) continue;
-    const abs = resolveLocalPath(baseDir, src);
+    const abs = resolveLocalImagePath(baseDir, src);
+    if (!abs) continue;
     const ext = abs.split(".").pop()?.toLowerCase() ?? "";
     const mime = PDF_IMAGE_MIME_TYPES[ext];
     if (!mime) continue;

@@ -20,7 +20,7 @@ import { renderMermaidBlocks } from '../services/mermaidRenderer';
 import { ensurePrismLanguages, highlightUnder } from '../services/prismHighlighter';
 import { type Token } from 'marked';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { dirname, hasUrlScheme, isAbsolutePath, resolveLocalPath } from '../utils/path';
+import { dirname, resolveLocalImagePath } from '../utils/path';
 import { patchChildren, serializeNode } from '../utils/domPatch';
 import { resolveLinkTarget } from '../utils/link';
 import { anchorFragment } from '../utils/headingSlug';
@@ -94,9 +94,8 @@ function rewriteLocalImages(container: HTMLElement, filePath: string | null) {
   const baseDir = filePath ? dirname(filePath) : '';
   for (const img of Array.from(container.querySelectorAll('img'))) {
     const src = img.getAttribute('src');
-    if (!src || hasUrlScheme(src)) continue;
-    if (!isAbsolutePath(src) && !baseDir) continue;
-    const abs = resolveLocalPath(baseDir, src);
+    const abs = src ? resolveLocalImagePath(baseDir, src) : null;
+    if (!abs) continue;
     img.src = convertFileSrc(abs);
   }
 }

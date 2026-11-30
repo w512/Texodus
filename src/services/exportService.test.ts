@@ -154,6 +154,18 @@ describe('syntax highlighting in HTML and PDF exports (issue #9)', () => {
 });
 
 describe('renderExportHtml — local image embedding', () => {
+  it.each([
+    ['my%20photo.png', 'my photo.png'],
+    ['my%23photo.png?v=1#part', 'my#photo.png'],
+    ['%D1%84%D0%BE%D1%82%D0%BE.png', 'фото.png'],
+    ['literal%2520.png', 'literal%20.png'],
+  ])('embeds the decoded local image URL %s', async (url, name) => {
+    setMockFile(`/notes/${name}`, IMG_TEXT);
+    const html = await renderExportHtml(`![photo](${url})`, 'Doc', '/notes/doc.md');
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe(`data:image/png;base64,${IMG_BASE64}`);
+  });
+
   beforeEach(() => {
     resetMockTauri();
   });
