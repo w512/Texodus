@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
 import { history, undo } from '@codemirror/commands';
+import { runInNewContext } from 'node:vm';
 
 // useMarkdownPreview is called at module level in useDocumentSearch,
 // so we need mock functions that persist across the module's lifetime.
@@ -370,6 +371,18 @@ describe('useDocumentSearch', () => {
       s.open();
       s.setQuery('foo');
       expect(s.matchCount.value).toBe(3);
+    });
+
+    it('advances zero-width Unicode matches past emoji without hanging', () => {
+      setPreview('<p>😀😀a</p>');
+      const search = getSearch();
+      search.open();
+      search.setRegex(true);
+      // Interrupt an infinite regex loop if this regression ever returns.
+      runInNewContext('search.setQuery("a|(?=.)")', { search }, { timeout: 500 });
+      expect(search.matchCount.value).toBe(1);
+      search.setQuery('$');
+      expect(search.matchCount.value).toBe(0);
     });
 
     it('whole-word matches Cyrillic words (ASCII \\b never would)', () => {

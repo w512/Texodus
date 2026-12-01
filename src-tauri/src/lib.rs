@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -38,6 +38,85 @@ pub struct AppState {
     pub pending_files: Mutex<HashMap<String, Vec<String>>>,
     // Latest documentMode reported by the frontend (shared across windows).
     pub document_mode: Mutex<DocumentMode>,
+    quit: Mutex<QuitState>,
+}
+
+/// Quit closes one window at a time through its frontend save confirmation.
+/// Cancellation leaves the remaining windows open; no forced process exit.
+#[derive(Default)]
+struct QuitState {
+    requested: bool,
+    closing: Option<String>,
+    ready: HashSet<String>,
+}
+
+impl QuitState {
+    fn next_window(&mut self, windows: &[(String, bool)]) -> Option<String> {
+        if !self.requested || self.closing.is_some() {
+            return None;
+        }
+        let label = pick_target_window_label(windows)?;
+        if !self.ready.contains(&label) {
+            return None;
+        }
+        self.closing = Some(label.clone());
+        Some(label)
+    }
+
+    fn cancel(&mut self) {
+        self.requested = false;
+        self.closing = None;
+    }
+
+    fn window_destroyed(&mut self, label: &str) {
+        self.ready.remove(label);
+        if self.closing.as_deref() == Some(label) {
+            self.closing = None;
+        }
+    }
+}
+
+fn close_next_quit_window(app: &AppHandle) {
+    let windows = app.webview_windows();
+    let labels: Vec<_> = windows.iter()
+        .map(|(label, win)| (label.clone(), win.is_focused().unwrap_or(false)))
+        .collect();
+    let state = app.state::<AppState>();
+    let (requested, next) = {
+        let mut quit = state.quit.lock().unwrap();
+        (quit.requested, quit.next_window(&labels))
+    };
+    if !requested {
+        return;
+    }
+    if windows.is_empty() {
+        app.exit(0);
+    } else if let Some(window) = next.and_then(|label| windows.get(&label)) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if let Err(error) = window.close() {
+            state.quit.lock().unwrap().cancel();
+            eprintln!("Failed to close window during Quit: {error}");
+        }
+    }
+}
+
+#[tauri::command]
+fn request_quit(app: AppHandle) {
+    app.state::<AppState>().quit.lock().unwrap().requested = true;
+    close_next_quit_window(&app);
+}
+
+#[tauri::command]
+fn cancel_quit(state: tauri::State<'_, AppState>) {
+    state.quit.lock().unwrap().cancel();
+}
+
+#[tauri::command]
+fn window_close_ready(app: AppHandle, window: tauri::Window, state: tauri::State<'_, AppState>) {
+    state.quit.lock().unwrap().ready.insert(window.label().to_string());
+    close_next_quit_window(&app);
 }
 
 // Monotonic per-process counter for window labels. Replaces the previous
@@ -618,12 +697,21 @@ pub fn run() {
             focus_window_with_path,
             reveal_scoped_item,
             pick_document,
-            pick_save_path
+            pick_save_path,
+            request_quit,
+            cancel_quit,
+            window_close_ready
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            if !app_handle.webview_windows().is_empty() {
+                api.prevent_exit();
+                request_quit(app_handle.clone());
+            }
+        }
         tauri::RunEvent::WindowEvent {
             label,
             event: tauri::WindowEvent::Destroyed,
@@ -636,6 +724,8 @@ pub fn run() {
             if let Ok(mut pending) = state.pending_files.lock() {
                 pending.remove(&label);
             };
+            state.quit.lock().unwrap().window_destroyed(&label);
+            close_next_quit_window(app_handle);
         }
         // macOS: Finder/dock "Open With" — and the initial double-click that
         // launched us — both arrive here as file:// URLs.
@@ -656,6 +746,37 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quit_waits_for_each_window_confirmation_and_stops_on_cancel() {
+        let windows = vec![("main".into(), true), ("window_0".into(), false)];
+        let mut quit = QuitState::default();
+        quit.ready.extend(["main".into(), "window_0".into()]);
+        assert_eq!(quit.next_window(&windows), None);
+        quit.requested = true;
+        assert_eq!(quit.next_window(&windows), Some("main".into()));
+        // A second Quit must not create another close/prompt for this window.
+        assert_eq!(quit.next_window(&windows), None);
+        quit.window_destroyed("main");
+        assert_eq!(quit.next_window(&windows[1..]), Some("window_0".into()));
+        quit.cancel();
+        assert_eq!(quit.next_window(&windows[1..]), None);
+        // A later explicit Quit can retry the cancelled window.
+        quit.requested = true;
+        assert_eq!(quit.next_window(&windows[1..]), Some("window_0".into()));
+    }
+
+    #[test]
+    fn quit_does_not_close_a_starting_window_before_its_save_listener_is_ready() {
+        let windows = vec![("main".into(), true)];
+        let mut quit = QuitState { requested: true, ..Default::default() };
+        assert_eq!(quit.next_window(&windows), None);
+        quit.ready.insert("main".into());
+        assert_eq!(quit.next_window(&windows), Some("main".into()));
+        quit.window_destroyed("main");
+        assert!(quit.ready.is_empty());
+        assert_eq!(quit.next_window(&[]), None);
+    }
 
     #[cfg(desktop)]
     #[test]

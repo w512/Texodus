@@ -20,6 +20,15 @@ beforeEach(() => {
 });
 
 describe('EditorLayout divider', () => {
+  it.each([0.3, 0.5, 0.7])('leaves the remaining width for preview at ratio %s', (ratio) => {
+    useSettingsStore().setSplitRatio(ratio);
+    const wrapper = mount(EditorLayout, { props: { layoutMode: 'split' } });
+    const editor = wrapper.get('.editor-pane').element as HTMLElement;
+    const preview = wrapper.get('.preview-pane').element as HTMLElement;
+    expect(editor.style.flex).toBe(`0 0 calc(${ratio * 100}% - ${ratio * 5}px)`);
+    expect(preview.style.flex).toBe('');
+    wrapper.unmount();
+  });
   it('uses pointer events, current container geometry, and persists the ratio', async () => {
     const wrapper = mount(EditorLayout, {
       props: { layoutMode: 'split' },

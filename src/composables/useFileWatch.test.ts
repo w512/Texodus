@@ -9,6 +9,7 @@ import { mtimeValue, uniqueOpenPaths, useFileWatch, watchedDirectory } from './u
 import { useSettingsStore } from '../stores/settings';
 import { flushPendingSave, useAutoSave } from './useAutoSave';
 import { promptUnsavedChanges } from './useUnsavedPrompt';
+import { saveFile } from '../services/fileService';
 
 vi.mock('./useUnsavedPrompt', () => ({
   promptUnsavedChanges: vi.fn(async () => 'discard'),
@@ -87,6 +88,44 @@ describe('useFileWatch', () => {
 
     wrapper.unmount();
     expect(unwatch).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a stale disk snapshot when a newer local save completes during the read', async () => {
+    const path = '/docs/note.md';
+    setMockFile(path, 'before');
+    const { store, wrapper, emitWatchEvent } = await mountWatcher('local draft', true);
+    let finishRead!: (content: string) => void;
+    vi.mocked(readTextFile).mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+    emitWatchEvent({ type: 'any', paths: [path], attrs: {} } as WatchEvent);
+    await flushPromises();
+    expect(await saveFile(store)).toBe(true);
+    finishRead('stale external snapshot');
+    await flushPromises();
+
+    expect(store.content).toBe('local draft');
+    expect(store.isDirty).toBe(false);
+    expect(promptUnsavedChanges).not.toHaveBeenCalled();
+    expect(await readTextFile(path)).toBe('local draft');
+    wrapper.unmount();
+  });
+
+  it('rejects a stale Reload choice after saving newer text while the conflict prompt is open', async () => {
+    const path = '/docs/note.md';
+    setMockFile(path, 'old external text');
+    const { store, wrapper, emitWatchEvent } = await mountWatcher('local draft', true);
+    let answer!: (choice: 'discard') => void;
+    vi.mocked(promptUnsavedChanges).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    emitWatchEvent({ type: 'any', paths: [path], attrs: {} } as WatchEvent);
+    await flushPromises();
+    store.updateContent('newer saved text');
+    expect(await saveFile(store)).toBe(true);
+    answer('discard');
+    await flushPromises();
+
+    expect(store.content).toBe('newer saved text');
+    expect(store.isDirty).toBe(false);
+    expect(await readTextFile(path)).toBe('newer saved text');
+    wrapper.unmount();
   });
 
   // Regression for GitHub issue #7: on Windows a CRLF file was reported as

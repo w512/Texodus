@@ -64,7 +64,6 @@ import AboutDialog from './components/AboutDialog.vue';
 import SettingsDialog from './components/SettingsDialog.vue';
 import QuickOpenPalette from './components/QuickOpenPalette.vue';
 import {
-  saveFile,
   updateWindowTitle,
   showToast,
   requestOpenFromPath,
@@ -75,10 +74,10 @@ import { replaceWorkspaceItem } from './services/workspaceFileOperations';
 import { applyFormat } from './composables/useFormatting';
 import { setupAppMenu } from './composables/useAppMenu';
 import { useMarkdownPreview } from './composables/useMarkdownPreview';
-import { promptUnsavedChanges } from './composables/useUnsavedPrompt';
 import { useFileWatch } from './composables/useFileWatch';
 import { useWorkspaceWatch } from './composables/useWorkspaceWatch';
-import { useAutoSave, flushPendingSave } from './composables/useAutoSave';
+import { useAutoSave } from './composables/useAutoSave';
+import { installWindowCloseHandler } from './services/windowCloseService';
 import { cleanupTauriEventListeners } from './utils/tauriEventCleanup';
 import { useSessionRestore } from './composables/useSessionRestore';
 import { openRememberedWorkspaceFolder, refreshWorkspaceTree } from './services/workspaceService';
@@ -210,6 +209,11 @@ async function consumePendingFiles() {
 
 onMounted(async () => {
   try {
+    unlistenClose = await installWindowCloseHandler(editorStore);
+  } catch (e) {
+    console.warn('onCloseRequested not available:', e);
+  }
+  try {
     await setupAppMenu(editorStore);
   } catch (e) {
     console.warn('Native menu setup failed:', e);
@@ -229,33 +233,6 @@ onMounted(async () => {
     await restoreTabs();
   } catch (e) {
     console.warn('Session restore failed:', e);
-  }
-
-  try {
-    const win = getCurrentWindow();
-    unlistenClose = await win.onCloseRequested(async (event) => {
-      // Flush any pending auto-save before checking dirty state.
-      if (settingsStore.autoSave) await flushPendingSave();
-
-      if (!editorStore.anyTabDirty) return;
-      event.preventDefault();
-
-      // Walk all dirty tabs sequentially. Switching the active tab first lets
-      // saveFile / the prompt operate on the right document.
-      const dirtyIds = editorStore.tabs.filter((t) => t.isDirty).map((t) => t.id);
-      for (const id of dirtyIds) {
-        editorStore.setActiveTab(id);
-        const choice = await promptUnsavedChanges();
-        if (choice === 'cancel') return;
-        if (choice === 'save') {
-          const saved = await saveFile(editorStore, id);
-          if (!saved) return;
-        }
-      }
-      await win.destroy();
-    });
-  } catch (e) {
-    console.warn('onCloseRequested not available:', e);
   }
 
   try {

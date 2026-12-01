@@ -88,6 +88,15 @@ export async function setupAppMenu(store: EditorStore): Promise<void> {
 }
 
 async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): Promise<Menu> {
+  const quitItem = await MenuItem.new({
+    id: mid('app-quit'),
+    text: isMac ? 'Quit Texodus' : 'Exit',
+    accelerator: 'CmdOrCtrl+Q',
+    action: async () => {
+      try { await invoke('request_quit'); }
+      catch (error) { await showError('Failed to quit', error); }
+    },
+  });
 
   const recentMenuItems: (MenuItem | PredefinedMenuItem)[] = [];
   if (settingsStore.recentFiles.length === 0) {
@@ -228,7 +237,7 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
 
   if (!isMac) {
     fileItems.push(await PredefinedMenuItem.new({ item: 'Separator' }));
-    fileItems.push(await PredefinedMenuItem.new({ item: 'Quit', text: 'Exit' }));
+    fileItems.push(quitItem);
   }
 
   const fileSubmenu = await Submenu.new({ text: 'File', items: fileItems });
@@ -312,7 +321,7 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
         await PredefinedMenuItem.new({ item: 'HideOthers' }),
         await PredefinedMenuItem.new({ item: 'ShowAll' }),
         await PredefinedMenuItem.new({ item: 'Separator' }),
-        await PredefinedMenuItem.new({ item: 'Quit' }),
+        quitItem,
       ],
     }));
   }

@@ -6,6 +6,13 @@ import { markFileWritten } from '../utils/writeSuppression';
 // finish before a newer one opens/truncates the same file.
 const writes = new Map<string, Promise<void>>();
 const mutations = new Map<string, number>();
+const versions = new Map<string, number>();
+
+/** Changes when a write starts or settles, including failed writes. Reads
+ *  spanning one of these changes must fetch a fresh disk snapshot. */
+export function getDocumentWriteVersion(path: string): number {
+  return versions.get(normalizePath(path)) ?? 0;
+}
 
 /** Includes manual writes and every queued write beneath a folder. Rejected
  *  saves remain dirty; a mutation may still proceed after its own confirmation. */
@@ -37,6 +44,7 @@ export function writeDocumentFile(path: string, data: string): Promise<void> {
     return Promise.reject(new Error('The file is being moved or deleted. Try saving after the operation finishes.'));
   }
   const key = normalizePath(path);
+  versions.set(key, getDocumentWriteVersion(path) + 1);
   const previous = writes.get(key);
   const perform = async () => {
     await writeTextFile(path, data);
@@ -44,6 +52,7 @@ export function writeDocumentFile(path: string, data: string): Promise<void> {
   };
   const write = previous ? previous.catch(() => {}).then(perform) : perform();
   const completed = write.finally(() => {
+    versions.set(key, getDocumentWriteVersion(path) + 1);
     if (writes.get(key) === completed) writes.delete(key);
   });
   writes.set(key, completed);

@@ -9,6 +9,7 @@ import { wasWrittenWithContent } from '../utils/writeSuppression';
 import { detectLineEnding, normalizeLineEndings } from '../utils/lineEndings';
 import { cleanupTauriEventListeners } from '../utils/tauriEventCleanup';
 import { updateDocumentTitleFromContent } from '../services/documentTitleService';
+import { getDocumentWriteVersion, waitForDocumentWrites } from '../services/documentWriteService';
 
 type EditorStore = ReturnType<typeof useEditorStore>;
 
@@ -44,6 +45,7 @@ export function useFileWatch(store: EditorStore): void {
   const knownDiskVersionByPath = new Map<string, string>();
   const failedReloadToastShown = new Set<string>();
   let pollTimer: number | null = null;
+  let stopped = false;
 
   // Watched directories are normalised because the fs plugin canonicalises
   // paths and folder renames can leave open tabs using mixed separators.
@@ -67,11 +69,19 @@ export function useFileWatch(store: EditorStore): void {
   }
 
   async function reloadChangedPath(path: string, retried = false) {
-    if (handlingPaths.has(path)) return;
+    if (stopped || handlingPaths.has(path)) return;
 
     handlingPaths.add(path);
+    let recheck = false;
 
     try {
+      await waitForDocumentWrites(path);
+      const writeVersion = getDocumentWriteVersion(path);
+      const isCurrentRead = () => {
+        if (getDocumentWriteVersion(path) === writeVersion) return true;
+        recheck = true;
+        return false;
+      };
       const fingerprint = await getDiskFingerprint(path);
       if (fingerprint && knownDiskVersionByPath.get(path) === fingerprint) return;
 
@@ -80,6 +90,8 @@ export function useFileWatch(store: EditorStore): void {
       // normalised form the buffer holds, so CRLF alone never reads as a
       // change (which is what made opening a CRLF file raise a false conflict).
       const diskRaw = await readTextFile(path);
+      await waitForDocumentWrites(path);
+      if (stopped || !isCurrentRead()) return;
       const diskContent = normalizeLineEndings(diskRaw);
       const diskLineEnding = detectLineEnding(diskRaw);
       updateDocumentTitleFromContent(path, diskRaw);
@@ -104,6 +116,7 @@ export function useFileWatch(store: EditorStore): void {
       const matchingIds = store.tabs.filter(matchesPath).map((tab) => tab.id);
 
       for (const id of matchingIds) {
+        if (!isCurrentRead()) return;
         const tab = store.tabs.find((candidate) => candidate.id === id && matchesPath(candidate));
         if (!tab) continue;
 
@@ -128,6 +141,7 @@ export function useFileWatch(store: EditorStore): void {
         // already-resolved conflict is pure noise.
         await withAutoSavePaused(path, async () => {
           await whenPromptsIdle();
+          if (!isCurrentRead()) return;
           const fresh = store.tabs.find((candidate) => candidate.id === id && matchesPath(candidate));
           if (!fresh) return;
           if (fresh.content === diskContent) {
@@ -149,7 +163,7 @@ export function useFileWatch(store: EditorStore): void {
             saveLabel: 'Overwrite',
           });
 
-          if (!store.tabs.includes(fresh) || !matchesPath(fresh)) return;
+          if (!isCurrentRead() || !store.tabs.includes(fresh) || !matchesPath(fresh)) return;
           if (choice === 'discard') {
             store.loadTabFile(id, diskRaw, path);
             showToast(`${basename(path)} reloaded`);
@@ -172,6 +186,7 @@ export function useFileWatch(store: EditorStore): void {
       }
     } finally {
       handlingPaths.delete(path);
+      if (recheck) void reloadChangedPath(path);
     }
   }
 
@@ -219,6 +234,7 @@ export function useFileWatch(store: EditorStore): void {
   }, 2000);
 
   onUnmounted(() => {
+    stopped = true;
     stopPathWatcher();
     if (pollTimer !== null) window.clearInterval(pollTimer);
     cleanupTauriEventListeners(unwatchByDir.values());

@@ -189,7 +189,12 @@ function collectPreviewRanges(root: HTMLElement, re: RegExp): Range[] {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(data)) !== null) {
-      if (m[0].length === 0) { re.lastIndex++; continue; }
+      if (m[0].length === 0) {
+        // In Unicode mode an index inside a surrogate pair is rounded back
+        // to its start by exec(). Advance over the entire code point.
+        re.lastIndex += re.unicode && (data.codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
+        continue;
+      }
       const range = document.createRange();
       range.setStart(text, m.index);
       range.setEnd(text, m.index + m[0].length);

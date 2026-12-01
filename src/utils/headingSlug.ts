@@ -45,9 +45,15 @@ export function createHeadingSlugger(): HeadingSlugger {
   return {
     slug(text: string): string {
       const base = slugifyHeadingText(text);
-      const count = seen.get(base) ?? 0;
+      let count = seen.get(base) ?? 0;
+      let slug = count === 0 ? base : `${base}-${count}`;
+      while (seen.has(slug)) {
+        count++;
+        slug = `${base}-${count}`;
+      }
       seen.set(base, count + 1);
-      return count === 0 ? base : `${base}-${count}`;
+      seen.set(slug, 1);
+      return slug;
     },
     reset() {
       seen.clear();

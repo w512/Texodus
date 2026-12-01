@@ -39,6 +39,16 @@ describe('createHeadingSlugger', () => {
     slugger.reset();
     expect(slugger.slug('Usage')).toBe('usage');
   });
+
+  it.each([
+    [['foo', 'foo', 'foo-1', 'foo'], ['foo', 'foo-1', 'foo-1-1', 'foo-2']],
+    [['foo-1', 'foo', 'foo', 'foo-1'], ['foo-1', 'foo', 'foo-2', 'foo-1-1']],
+  ])('reserves generated suffixes as well as natural ones: %j', (headings, expected) => {
+    const slugger = createHeadingSlugger();
+    expect(headings.map((heading) => slugger.slug(heading))).toEqual(expected);
+    slugger.reset();
+    expect(slugger.slug('foo-1')).toBe('foo-1');
+  });
 });
 
 describe('htmlToPlainText', () => {

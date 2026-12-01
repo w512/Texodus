@@ -635,7 +635,15 @@ function blockTokensToContent(
           const flat: Content = inner.length === 1 ? inner[0] : { stack: inner };
           if (item.task) {
             const marker = item.checked ? "☑  " : "☐  ";
-            return { text: [{ text: marker }, flat] };
+            // Blocks (paragraphs, nested lists, images) cannot be children of
+            // `text`: pdfmake silently drops them. Give the marker a column.
+            return {
+              columns: [
+                { text: marker, width: 'auto' },
+                { stack: inner, width: '*' },
+              ],
+              columnGap: 4,
+            };
           }
           return flat;
         });

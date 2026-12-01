@@ -28,6 +28,15 @@ describe('collectHeadings', () => {
     expect(collectHeadings('## Dup\n\n## Dup\n').map((e) => e.slug)).toEqual(['dup', 'dup-1']);
   });
 
+  it('keeps TOC anchors and rendered IDs unique when headings contain numeric suffixes', async () => {
+    const markdown = '# foo\n\n# foo\n\n# foo-1\n\n# foo';
+    const slugs = collectHeadings(markdown).map((heading) => heading.slug);
+    const html = document.createElement('div');
+    html.innerHTML = await renderMarkdownToSafeHtml(markdown);
+    expect([...html.querySelectorAll('h1')].map((heading) => heading.id)).toEqual(slugs);
+    expect(new Set(slugs).size).toBe(4);
+  });
+
   it('ignores frontmatter and fenced code', () => {
     const doc = '---\ntitle: Not a heading\n---\n\n# Real\n\n```\n# Not a heading\n```\n';
     expect(collectHeadings(doc).map((e) => e.text)).toEqual(['Real']);

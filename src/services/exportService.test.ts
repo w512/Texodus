@@ -271,11 +271,43 @@ describe('buildPdfDocDefinition — in-page links', () => {
     expect(nodes.find((n) => 'linkToDestination' in n)?.linkToDestination).toBe('dup-1');
   });
 
+  it('disambiguates natural numeric suffixes in PDF destinations', async () => {
+    const nodes = await nodesFor('[target](#foo-1-1)\n\n# foo\n\n# foo\n\n# foo-1');
+    expect(nodes.filter((n) => 'id' in n).map((n) => n.id)).toEqual(['foo', 'foo-1', 'foo-1-1']);
+    expect(nodes.find((n) => 'linkToDestination' in n)?.linkToDestination).toBe('foo-1-1');
+  });
+
   it('links from inside a table cell and a list item too', async () => {
     const nodes = await nodesFor(
       '- [in a list](#target)\n\n| h |\n| - |\n| [in a cell](#target) |\n\n## Target\n',
     );
     expect(nodes.filter((n) => n.linkToDestination === 'target')).toHaveLength(2);
+  });
+});
+
+describe('PDF task lists', () => {
+  it('renders every paragraph, inline formatting and nested items with real pdfmake', async () => {
+    const pdfMake = (await import('pdfmake/build/pdfmake')).default;
+    pdfMake.addVirtualFileSystem((await import('pdfmake/build/vfs_fonts')).default);
+    const definition = await buildPdfDocDefinition(
+      '- [ ] first **bold** paragraph\n\n  second paragraph\n\n  - nested item\n\n- [x] completed task',
+      'Tasks', null,
+    );
+    const pdf = pdfMake.createPdf(definition);
+    expect((await pdf.getBuffer()).length).toBeGreaterThan(100);
+
+    // pdfmake can generate a valid PDF while silently dropping unsupported
+    // children of `text`. Inspect its measured runs, not just our input tree.
+    const stream = await pdf.getStream() as unknown as {
+      _pdfMakePages: { items: { type: string; item: { inlines?: Record<string, unknown>[] } }[] }[];
+    };
+    const measured = stream._pdfMakePages.flatMap((page) => page.items
+      .filter((entry) => entry.type === 'line').flatMap((entry) => entry.item.inlines ?? []));
+    const text = measured.map((run) => run.text).join('');
+    for (const fragment of ['first', 'bold', 'paragraph', 'second', 'nested', 'item', 'completed', '☐', '☑']) {
+      expect(text).toContain(fragment);
+    }
+    expect(measured.some((run) => String(run.text).trim() === 'bold' && run.bold === true)).toBe(true);
   });
 });
 

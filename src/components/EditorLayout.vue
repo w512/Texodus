@@ -9,7 +9,7 @@
     @pointerleave="edgeHover = false"
   >
     <Transition name="panel">
-      <div v-show="layoutMode !== 'preview'" class="editor-pane" :style="paneStyle">
+      <div v-show="layoutMode !== 'preview'" class="editor-pane" :style="editorPaneStyle">
         <slot name="editor"></slot>
       </div>
     </Transition>
@@ -21,7 +21,7 @@
       @pointerdown="startDrag"
     ></div>
     <Transition name="panel">
-      <div v-show="layoutMode !== 'focus'" class="preview-pane" :style="paneStyle">
+      <div v-show="layoutMode !== 'focus'" class="preview-pane">
         <slot name="preview"></slot>
       </div>
     </Transition>
@@ -70,9 +70,10 @@ watch(() => props.layoutMode, (mode) => {
   });
 }, { flush: 'post' });
 
-const paneStyle = computed(() => {
+const editorPaneStyle = computed(() => {
   if (props.layoutMode !== 'split') return {};
-  return { flex: `0 0 ${settingsStore.splitRatio * 100}%` };
+  // Subtract the editor's share of the divider; preview fills the remainder.
+  return { flex: `0 0 calc(${settingsStore.splitRatio * 100}% - ${settingsStore.splitRatio * 5}px)` };
 });
 
 // `100%` makes the padding formula collapse to the minimum gutter, so 'full'
