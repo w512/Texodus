@@ -15,6 +15,7 @@ import {
   reconfigureThemeOnState,
   type ThemeOpts,
 } from '../composables/useCodeMirror';
+import { minimalChange } from '../utils/textDiff';
 import type { EditorView } from '@codemirror/view';
 import type { EditorState } from '@codemirror/state';
 
@@ -92,13 +93,13 @@ watch(
         : buildStateForContent(newContent);
       view.setState(target);
     } else {
-      // Same tab — external content change (file open / reset). Diff and patch.
-      const current = view.state.doc.toString();
-      if (current !== newContent) {
-        view.dispatch({
-          changes: { from: 0, to: current.length, insert: newContent },
-        });
-      }
+      // Same tab, new text from outside the editor (a preview checkbox, a
+      // reload after the file changed on disk). Only the span that differs is
+      // replaced: swapping the whole document would send the caret to the top
+      // and drop the selection and search highlights, because none of them can
+      // be mapped through a change that deletes everything.
+      const change = minimalChange(view.state.doc.toString(), newContent);
+      if (change) view.dispatch({ changes: change });
     }
     lastActiveTab = tab;
   },
