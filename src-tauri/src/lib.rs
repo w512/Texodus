@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -156,6 +156,13 @@ fn is_supported_path(path: &str) -> bool {
 /// webview-invokable command — a compromised webview could mint grants for
 /// arbitrary paths and the whole scope model would collapse.
 fn grant_path_scope<R: tauri::Runtime>(app: &AppHandle<R>, path: &Path) {
+    // Never on a relative path: it names a different file for every process
+    // that resolves it, and the parent of `notes.md` is the empty path, which
+    // `allow_directory` reads as the *app's* working directory — recursively.
+    // For an app started from the Dock or Finder that is `/`.
+    if !path.is_absolute() {
+        return;
+    }
     if let Some(scope) = app.try_fs_scope() {
         let _ = scope.allow_file(path);
         if let Some(parent) = path.parent() {
@@ -184,12 +191,46 @@ fn with_initial_file_scopes<R: tauri::Runtime>(
 /// Collects every arg that looks like a supported file path (multi-select
 /// "Open With" passes several). Skips argv[0] (the binary itself) and any
 /// flags Tauri may inject.
+///
+/// A path typed in a terminal is relative to the directory the *launching*
+/// process was in, which is not the directory of the process that ends up
+/// handling it (a second launch is forwarded to the running instance). `cwd` is
+/// that launching directory; every returned path is absolute.
 #[cfg(desktop)]
-fn extract_files_from_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
+fn extract_files_from_args<I: IntoIterator<Item = String>>(args: I, cwd: &Path) -> Vec<String> {
     args.into_iter()
         .skip(1)
         .filter(|a| is_supported_path(a))
+        .map(|a| resolve_against(cwd, &a))
         .collect()
+}
+
+/// `path` made absolute against `cwd`, with `.` and `..` folded away.
+///
+/// Purely lexical on purpose, not `canonicalize`: that needs the file to exist,
+/// swaps a symlink for its target (the tab would show a different file than
+/// the one named) and on Windows yields `\\?\C:\…` paths that no longer
+/// compare equal to the ones dialogs and drag-drop hand out, which is what the
+/// duplicate-buffer guard relies on. A path that cannot be made absolute (a
+/// Windows drive-relative `C:notes.md`) comes back unchanged.
+#[cfg(desktop)]
+fn resolve_against(cwd: &Path, path: &str) -> String {
+    let mut resolved = PathBuf::new();
+    // `components()` already drops every `.` and repeated separator that is not
+    // leading, and nothing leads once `cwd` is absolute.
+    for component in cwd.join(path).components() {
+        match component {
+            Component::ParentDir => {
+                resolved.pop(); // a no-op at the root, as for the OS
+            }
+            other => resolved.push(other.as_os_str()),
+        }
+    }
+    if resolved.is_absolute() {
+        resolved.to_string_lossy().into_owned()
+    } else {
+        path.to_string()
+    }
 }
 
 /// Spawns a new Texodus window with the project's standard chrome.
@@ -644,7 +685,10 @@ pub fn run() {
     // Capture any paths from the initial launch's argv (Windows/Linux double-
     // clicks land here). macOS instead delivers files via `RunEvent::Opened`.
     #[cfg(desktop)]
-    let initial = extract_files_from_args(std::env::args());
+    let initial = extract_files_from_args(
+        std::env::args(),
+        &std::env::current_dir().unwrap_or_default(),
+    );
     #[cfg(not(desktop))]
     let initial: Vec<String> = Vec::new();
 
@@ -695,8 +739,10 @@ pub fn run() {
     // argv into the running instance and lets us exit the duplicate cleanly.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            let paths = extract_files_from_args(args);
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            // `cwd` is the second process's directory, which relative paths in
+            // `args` refer to — not this process's.
+            let paths = extract_files_from_args(args, Path::new(&cwd));
             if paths.is_empty() {
                 focus_window(app, "main");
             } else {
@@ -854,7 +900,7 @@ mod tests {
             "/tmp/b.md".to_string(),
         ];
         assert_eq!(
-            extract_files_from_args(args),
+            extract_files_from_args(args, Path::new("/work")),
             vec!["/tmp/a.md".to_string(), "/tmp/b.md".to_string()]
         );
     }
@@ -863,14 +909,101 @@ mod tests {
     #[test]
     fn extract_files_skips_argv0_even_when_it_looks_supported() {
         let args = vec!["./texodus.md".to_string()];
-        assert!(extract_files_from_args(args).is_empty());
+        assert!(extract_files_from_args(args, Path::new("/work")).is_empty());
     }
 
     #[cfg(desktop)]
     #[test]
     fn extract_files_returns_empty_without_a_supported_path() {
         let args = vec!["texodus".to_string(), "--verbose".to_string()];
-        assert!(extract_files_from_args(args).is_empty());
+        assert!(extract_files_from_args(args, Path::new("/work")).is_empty());
+    }
+
+    // A path typed in a terminal means what it means in the directory the
+    // *launching* process was in — for a second launch that is not the
+    // directory of the instance that handles it.
+    #[cfg(all(desktop, unix))]
+    #[test]
+    fn extract_files_resolves_relative_paths_against_the_launching_directory() {
+        let args = ["texodus", "notes.md", "./docs/a.md", "../b.markdown", "sub/../c.txt", "/abs/d.md"]
+            .map(String::from);
+        assert_eq!(
+            extract_files_from_args(args, Path::new("/home/u/proj")),
+            vec![
+                "/home/u/proj/notes.md",
+                "/home/u/proj/docs/a.md",
+                "/home/u/b.markdown",
+                "/home/u/proj/c.txt",
+                "/abs/d.md",
+            ]
+        );
+    }
+
+    #[cfg(all(desktop, unix))]
+    #[test]
+    fn resolve_folds_dots_in_absolute_paths_too() {
+        // So two spellings of one file compare equal in the duplicate-buffer guard.
+        assert_eq!(resolve_against(Path::new("/work"), "/tmp/x/../y.md"), "/tmp/y.md");
+        assert_eq!(resolve_against(Path::new("/work"), "/tmp/./z.md"), "/tmp/z.md");
+        assert_eq!(resolve_against(Path::new("/work"), "/tmp//w.md"), "/tmp/w.md");
+    }
+
+    #[cfg(all(desktop, unix))]
+    #[test]
+    fn resolve_cannot_climb_above_the_root() {
+        assert_eq!(resolve_against(Path::new("/"), "../../a.md"), "/a.md");
+        assert_eq!(resolve_against(Path::new("/one"), "../../../a.md"), "/a.md");
+    }
+
+    #[cfg(all(desktop, unix))]
+    #[test]
+    fn resolve_keeps_spaces_and_non_ascii_names() {
+        assert_eq!(
+            resolve_against(Path::new("/home/u"), "My Notes/Заметки.md"),
+            "/home/u/My Notes/Заметки.md"
+        );
+    }
+
+    #[cfg(all(desktop, unix))]
+    #[test]
+    fn resolve_does_not_need_the_file_to_exist_or_follow_symlinks() {
+        // `canonicalize` would fail here, and would turn /tmp into /private/tmp on macOS.
+        assert_eq!(resolve_against(Path::new("/tmp"), "no-such-file.md"), "/tmp/no-such-file.md");
+    }
+
+    #[cfg(all(desktop, windows))]
+    #[test]
+    fn resolve_handles_windows_paths() {
+        let cwd = Path::new(r"C:\Users\u\proj");
+        assert_eq!(resolve_against(cwd, "notes.md"), r"C:\Users\u\proj\notes.md");
+        assert_eq!(resolve_against(cwd, r"..\b.md"), r"C:\Users\u\b.md");
+        assert_eq!(resolve_against(cwd, r"D:\x\.\y.md"), r"D:\x\y.md");
+        // A drive-relative path cannot be made absolute from `cwd`: left for the
+        // caller to reject rather than guessed at.
+        assert_eq!(resolve_against(cwd, "D:y.md"), "D:y.md");
+    }
+
+    // The empty parent of `notes.md` is read by the scope as the app's own
+    // working directory — `/` for an app started from the Dock — and granted
+    // recursively. A relative path must grant nothing at all.
+    #[cfg(desktop)]
+    #[test]
+    fn relative_paths_never_widen_the_scope() {
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_fs::init())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let cwd = std::env::current_dir().unwrap();
+
+        for relative in ["notes.md", "sub/notes.md", "./notes.md", "../notes.md", ""] {
+            grant_path_scope(app.handle(), Path::new(relative));
+        }
+
+        for probe in [cwd.join("anything.md"), cwd.join("sub/deep.md"), cwd.parent().unwrap().join("up.md")] {
+            assert!(!app.fs_scope().is_allowed(&probe), "{probe:?} became readable");
+            assert!(!app.asset_protocol_scope().is_allowed(&probe), "{probe:?} became servable");
+        }
+        assert!(!app.fs_scope().is_allowed("notes.md"));
     }
 
     // ── is_main_window_empty ─────────────────────────────────────────────
