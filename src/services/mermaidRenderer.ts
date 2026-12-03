@@ -281,6 +281,9 @@ export async function renderMermaidBlocks(
     return;
   }
 
+  // One after another on purpose. mermaid's own `render` pushes every call onto
+  // a global execution queue and runs them one at a time, so starting them
+  // together would only reorder the waiting — measured, not assumed.
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
     const pre = block.parentElement;
