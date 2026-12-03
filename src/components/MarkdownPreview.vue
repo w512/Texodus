@@ -207,7 +207,8 @@ const toggleMarkdownCheckbox = (index: number) => {
   // The preview renders only the body (frontmatter is a separate block), so
   // index against the body and shift positions back to full-document offsets.
   const { body, bodyCharOffset } = splitRenderableFrontmatter(original);
-  const checkbox = collectMarkdownTaskCheckboxes(body)[index];
+  // Same lexer as the render, so the index lines up with the DOM's checkboxes.
+  const checkbox = collectMarkdownTaskCheckboxes(body, lexMarkdown(body))[index];
   if (!checkbox) return;
 
   const markerStart = checkbox.markerStart + bodyCharOffset;

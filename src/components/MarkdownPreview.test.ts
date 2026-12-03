@@ -131,3 +131,38 @@ describe('hex color swatches', () => {
     wrapper.unmount();
   });
 });
+
+describe('task checkboxes', () => {
+  // B20: text that only looks like a task (indented code, HTML and math blocks)
+  // must not be counted, or the click lands on the wrong source line.
+  it.each([
+    ['indented code', 'Intro.\n\n    - [ ] in code\n\n- [ ] real\n', 'Intro.\n\n    - [ ] in code\n\n- [x] real\n'],
+    ['an HTML block', '<div>\n- [ ] in html\n</div>\n\n- [ ] real\n', '<div>\n- [ ] in html\n</div>\n\n- [x] real\n'],
+    ['a math block', '$\n- [ ] in math\n$\n\n- [ ] real\n', '$\n- [ ] in math\n$\n\n- [x] real\n'],
+    [
+      'a document with frontmatter',
+      '---\ntitle: Notes\n---\n\n    - [ ] in code\n\n- [ ] real\n',
+      '---\ntitle: Notes\n---\n\n    - [ ] in code\n\n- [x] real\n',
+    ],
+  ])('toggles the rendered checkbox, not a look-alike inside %s', async (_name, markdown, expected) => {
+    const wrapper = await mountPreview(markdown);
+    const inputs = wrapper.element.querySelectorAll('input[data-task]');
+    expect(inputs).toHaveLength(1);
+
+    await wrapper.get('input[data-task]').trigger('click');
+
+    expect(useEditorStore().content).toBe(expected);
+    wrapper.unmount();
+  });
+
+  it('toggles the clicked checkbox among several, in document order', async () => {
+    const wrapper = await mountPreview('- [ ] a\n\nBreak.\n\n    - [ ] code\n\n- [x] b\n- [ ] c\n');
+    const inputs = wrapper.element.querySelectorAll('input[data-task]');
+    expect(inputs).toHaveLength(3);
+
+    await wrapper.findAll('input[data-task]')[2].trigger('click');
+
+    expect(useEditorStore().content).toBe('- [ ] a\n\nBreak.\n\n    - [ ] code\n\n- [x] b\n- [x] c\n');
+    wrapper.unmount();
+  });
+});
