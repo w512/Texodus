@@ -16,6 +16,7 @@ declare module 'prismjs' {
   const Prism: {
     tokenize: (text: string, grammar: unknown) => (string | PrismToken)[];
     highlightAllUnder: (root: Element | Document) => void;
+    highlightElement: (element: Element) => void;
     highlightAll: () => void;
     /** Registered grammars; used to check whether a component is loaded and
      *  to register fence-name aliases (services/prismHighlighter.ts). */

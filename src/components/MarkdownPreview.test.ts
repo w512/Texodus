@@ -12,6 +12,7 @@ vi.mock('../services/mermaidRenderer', () => ({
 }));
 vi.mock('../services/prismHighlighter', () => ({
   ensurePrismLanguages: vi.fn().mockResolvedValue(undefined),
+  hasPendingHighlights: vi.fn().mockReturnValue(false),
   highlightUnder: vi.fn(),
 }));
 

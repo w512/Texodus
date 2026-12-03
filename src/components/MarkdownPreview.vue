@@ -18,7 +18,7 @@ import { useDocumentSearch } from '../composables/useDocumentSearch';
 import { useResolvedTheme } from '../composables/useResolvedTheme';
 import { ensureTexRendering, lexMarkdown, parseMarkdownTokens, renderFrontmatterHtml, sanitizeMarkdownHtml, splitRenderableFrontmatter } from '../services/markdownSanitizer';
 import { renderMermaidBlocks } from '../services/mermaidRenderer';
-import { ensurePrismLanguages, highlightUnder } from '../services/prismHighlighter';
+import { ensurePrismLanguages, hasPendingHighlights, highlightUnder } from '../services/prismHighlighter';
 import { type Token } from 'marked';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { dirname, resolveLocalImagePath } from '../utils/path';
@@ -158,7 +158,9 @@ const renderMarkdown = async () => {
 
   // Lazy load Prism — core plus per-language components — only when
   // highlightable code blocks remain (§6.2); mermaid fences are gone by now.
-  if (previewRef.value.querySelector('pre code[class*="language-"]')) {
+  // Blocks a previous render already highlighted are left alone: the DOM patch
+  // kept them for a reason.
+  if (hasPendingHighlights(previewRef.value)) {
     await ensurePrismLanguages(previewRef.value);
     if (generation !== renderGeneration || !previewRef.value) return;
     highlightUnder(previewRef.value);

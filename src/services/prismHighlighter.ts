@@ -108,6 +108,17 @@ const COMPONENTS: Record<string, ComponentDef> = {
 // document with many blocks of one language) never double-load a script.
 const componentLoads = new Map<string, Promise<void>>();
 
+// Set on a block once it has been through Prism. The preview patches its DOM
+// block by block, so most code blocks outlive the render that highlighted them;
+// Prism has no notion of "already done" and would re-tokenise and rewrite every
+// block on every pass — on each pause in typing, and throwing away the nodes
+// and any text selected inside them. Marking the block rather than tracking
+// which nodes a render inserted also heals a render that was superseded right
+// after it wrote the DOM: its successor sees identical HTML, inserts nothing,
+// and the blocks are still unmarked, so it highlights them.
+const HIGHLIGHTED = 'data-highlighted';
+const PENDING = `pre code[class*="language-"]:not([${HIGHLIGHTED}])`;
+
 async function ensureLanguage(mod: PrismInstance, rawLang: string): Promise<void> {
   const lang = Object.hasOwn(LANGUAGE_ALIASES, rawLang) ? LANGUAGE_ALIASES[rawLang] : rawLang;
   if (!mod.languages[lang]) {
@@ -136,7 +147,7 @@ async function ensureLanguage(mod: PrismInstance, rawLang: string): Promise<void
 
 function collectLanguages(container: HTMLElement): Set<string> {
   const langs = new Set<string>();
-  for (const block of Array.from(container.querySelectorAll('pre code[class*="language-"]'))) {
+  for (const block of Array.from(container.querySelectorAll(PENDING))) {
     for (const cls of Array.from(block.classList)) {
       if (cls.startsWith('language-')) langs.add(cls.slice('language-'.length).toLowerCase());
     }
@@ -144,9 +155,15 @@ function collectLanguages(container: HTMLElement): Set<string> {
   return langs;
 }
 
+/** True when a fenced block under `container` has not been highlighted yet. */
+export function hasPendingHighlights(container: HTMLElement): boolean {
+  return container.querySelector(PENDING) !== null;
+}
+
 /**
  * Loads the Prism core (plus theme CSS) and every language component needed
- * for the fenced blocks under `container`. Does not touch the DOM.
+ * for the fenced blocks under `container` that are not highlighted yet. Does
+ * not touch the DOM.
  */
 export async function ensurePrismLanguages(container: HTMLElement): Promise<void> {
   const langs = collectLanguages(container);
@@ -165,8 +182,18 @@ export async function tokenizeCode(text: string, info?: string): Promise<(string
   return grammar && typeof grammar === 'object' ? mod.tokenize(text, grammar) : [text];
 }
 
-/** Highlights every fenced block under `container`. Synchronous; a no-op
- *  until the first `ensurePrismLanguages()` has loaded the core. */
+/** Highlights the fenced blocks under `container` that are not highlighted
+ *  yet, leaving the rest as they are. Synchronous; a no-op until the first
+ *  `ensurePrismLanguages()` has loaded the core.
+ *
+ *  A block whose language has no grammar (plain text, or a component that
+ *  failed to load) is marked all the same: it will not be retried until its
+ *  text changes, which is what keeps `text`/`console` fences from being
+ *  rewritten on every render. */
 export function highlightUnder(container: HTMLElement): void {
-  prism?.highlightAllUnder(container);
+  if (!prism) return;
+  for (const block of Array.from(container.querySelectorAll(PENDING))) {
+    prism.highlightElement(block);
+    block.setAttribute(HIGHLIGHTED, '');
+  }
 }
