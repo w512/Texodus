@@ -19,6 +19,7 @@ import {
   saveFileAs,
   loadFileFromPath,
   newFile,
+  activateTabWithPath,
   closeFile,
   confirmCloseTabs,
   requestCloseDocument,
@@ -810,5 +811,40 @@ describe('closing tabs with auto-save on', () => {
 
     expect(store.filePath).toBe('/tmp/other.md');
     expect(vi.mocked(writeTextFile)).not.toHaveBeenCalled();
+  });
+});
+
+describe('activateTabWithPath', () => {
+  it('switches to the tab that holds the file', async () => {
+    const store = useEditorStore();
+    store.loadFile('A', '/tmp/a.md');
+    const a = store.activeTabId;
+    const b = store.addTab({ content: 'B', filePath: '/tmp/b.md' });
+    store.setActiveTab(a);
+
+    expect(await activateTabWithPath(store, '/tmp/b.md')).toBe(true);
+    expect(store.activeTabId).toBe(b);
+  });
+
+  it('matches a path spelled with another separator style or a trailing slash', async () => {
+    const store = useEditorStore();
+    store.loadFile('A', 'C:\\Docs\\a.md');
+    const a = store.activeTabId;
+    const b = store.addTab({ content: 'B', filePath: 'C:\\Docs\\b.md' });
+    store.setActiveTab(a);
+
+    expect(await activateTabWithPath(store, 'C:/Docs/b.md/')).toBe(true);
+    expect(store.activeTabId).toBe(b);
+  });
+
+  it('leaves the window alone when it has no such file', async () => {
+    const store = useEditorStore();
+    store.loadFile('A', '/tmp/a.md');
+    store.addTab(); // untitled: never matches
+    const active = store.activeTabId;
+
+    expect(await activateTabWithPath(store, '/tmp/elsewhere.md')).toBe(false);
+    expect(store.activeTabId).toBe(active);
+    expect(store.tabs).toHaveLength(2);
   });
 });

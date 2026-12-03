@@ -153,6 +153,19 @@ async function focusWindowWithPath(path: string): Promise<boolean> {
   }
 }
 
+/**
+ * Switches to the tab that already holds `path`, if this window has one.
+ * Used both for dedup when opening a file and when Rust asks this window to
+ * show a file it was found to have open in a background tab.
+ */
+export async function activateTabWithPath(store: EditorStore, path: string): Promise<boolean> {
+  const tab = store.tabs.find((candidate) => candidate.filePath && isSamePath(candidate.filePath, path));
+  if (!tab) return false;
+  store.setActiveTab(tab.id);
+  await updateWindowTitle(store);
+  return true;
+}
+
 export async function loadFileFromPath(store: EditorStore, path: string): Promise<void> {
   const request = Symbol();
   openRequests.set(store, request);
@@ -318,15 +331,8 @@ export async function requestOpenFromPath(store: EditorStore, path: string): Pro
     // Already open in a tab? Focus it instead of creating a duplicate buffer
     // that would silently diverge from the first one on edit.
     const normalized = normalizePath(path);
-    const existing = store.tabs.find(
-      (t) => t.filePath && normalizePath(t.filePath) === normalized,
-    );
-    if (existing) {
-      store.setActiveTab(existing.id);
-      await updateWindowTitle(store);
-      return;
-    }
-    // The active tab of another window? Focus that window instead.
+    if (await activateTabWithPath(store, path)) return;
+    // Open in any tab of another window? Focus that window (and its tab).
     if (await focusWindowWithPath(path)) return;
     try {
       const content = await readTextFile(path);
@@ -337,12 +343,7 @@ export async function requestOpenFromPath(store: EditorStore, path: string): Pro
         await requestOpenFromPath(store, path);
         return;
       }
-      const openedWhileReading = store.tabs.find((tab) => tab.filePath && isSamePath(tab.filePath, path));
-      if (openedWhileReading) {
-        store.setActiveTab(openedWhileReading.id);
-        await updateWindowTitle(store);
-        return;
-      }
+      if (await activateTabWithPath(store, path)) return;
       if (isActiveTabEmpty(store)) {
         store.loadFile(content, path);
       } else {

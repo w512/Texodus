@@ -9,7 +9,12 @@ use tauri_plugin_opener::OpenerExt;
 
 #[derive(Clone)]
 pub struct WindowStatus {
-    pub file_path: Option<String>,
+    /// Every file open in the window, one per tab that has a path. In tabs
+    /// mode only the active tab is on screen, but a file in a background tab is
+    /// just as open: loading it again somewhere else makes a second buffer that
+    /// silently diverges from the first on edit.
+    pub file_paths: Vec<String>,
+    /// Whether the *active* document has unsaved changes.
     pub is_dirty: bool,
 }
 
@@ -273,7 +278,7 @@ fn is_main_window_empty(
     }
     match statuses.get("main") {
         None => true,
-        Some(s) => s.file_path.is_none() && !s.is_dirty,
+        Some(s) => s.file_paths.is_empty() && !s.is_dirty,
     }
 }
 
@@ -333,8 +338,7 @@ fn normalize_path_for_compare(path: &str) -> String {
 }
 
 /// Pure helper: label of the window whose reported status says it has `path`
-/// open. In tabs mode statuses track the *active* tab only, so a file sitting
-/// in a background tab won't match — the frontend's own tab dedup covers that.
+/// open — in any tab, active or not.
 fn find_window_with_path(
     path: &str,
     statuses: &HashMap<String, WindowStatus>,
@@ -342,10 +346,10 @@ fn find_window_with_path(
     let needle = normalize_path_for_compare(path);
     statuses.iter().find_map(|(label, status)| {
         status
-            .file_path
-            .as_deref()
-            .filter(|p| normalize_path_for_compare(p) == needle)
-            .map(|_| label.clone())
+            .file_paths
+            .iter()
+            .any(|p| normalize_path_for_compare(p) == needle)
+            .then(|| label.clone())
     })
 }
 
@@ -361,6 +365,20 @@ fn focus_window(app: &AppHandle, label: &str) -> bool {
         }
         None => false,
     }
+}
+
+/// Event telling a window to switch to the tab holding the given path.
+const ACTIVATE_FILE_TAB_EVENT: &str = "activate-file-tab";
+
+/// Raises the window that already has `path` open and asks it to show that
+/// file. In tabs mode the file may sit in a background tab, and focusing the
+/// window alone would leave the user looking at some other document.
+fn focus_window_showing(app: &AppHandle, label: &str, path: &str) -> bool {
+    if !focus_window(app, label) {
+        return false;
+    }
+    let _ = app.emit_to(label, ACTIVATE_FILE_TAB_EVENT, path);
+    true
 }
 
 fn handle_incoming_file(app: &AppHandle, path: String) {
@@ -400,7 +418,7 @@ fn handle_incoming_file(app: &AppHandle, path: String) {
         .ok()
         .and_then(|statuses| find_window_with_path(&path, &statuses));
     if let Some(label) = open_in {
-        if focus_window(app, &label) {
+        if focus_window_showing(app, &label, &path) {
             return;
         }
     }
@@ -453,7 +471,7 @@ fn take_pending_files(window: tauri::Window, state: tauri::State<'_, AppState>) 
 #[tauri::command]
 fn report_window_status(
     window: tauri::Window,
-    path: Option<String>,
+    paths: Vec<String>,
     is_dirty: bool,
     document_mode: Option<String>,
     state: tauri::State<'_, AppState>,
@@ -461,7 +479,7 @@ fn report_window_status(
     if let Ok(mut statuses) = state.window_statuses.lock() {
         statuses.insert(
             window.label().to_string(),
-            WindowStatus { file_path: path, is_dirty },
+            WindowStatus { file_paths: paths, is_dirty },
         );
     }
     if let Some(mode) = document_mode {
@@ -565,11 +583,12 @@ fn list_system_fonts() -> Vec<String> {
         .clone()
 }
 
-/// Focuses the window that already has `path` open (as reported through
-/// `report_window_status`). Returns true when one was found and focused, so
-/// the frontend can skip opening a duplicate buffer of the same file. Safe to
-/// expose to the webview: it grants no scope and reads no file — worst case a
-/// hostile call shuffles window focus.
+/// Focuses the window that already has `path` open in any of its tabs (as
+/// reported through `report_window_status`) and has it show that file.
+/// Returns true when one was found and focused, so the frontend can skip
+/// opening a duplicate buffer of the same file. Safe to expose to the webview:
+/// it grants no scope and reads no file — worst case a hostile call shuffles
+/// window focus or switches a tab.
 #[tauri::command]
 fn focus_window_with_path(
     app: AppHandle,
@@ -581,7 +600,7 @@ fn focus_window_with_path(
         .lock()
         .ok()
         .and_then(|statuses| find_window_with_path(&path, &statuses));
-    label.is_some_and(|l| focus_window(&app, &l))
+    label.is_some_and(|l| focus_window_showing(&app, &l, &path))
 }
 
 /// Reveals only paths already covered by the trusted runtime fs scope. Scope
@@ -857,11 +876,11 @@ mod tests {
     // ── is_main_window_empty ─────────────────────────────────────────────
 
     fn empty_status() -> WindowStatus {
-        WindowStatus { file_path: None, is_dirty: false }
+        WindowStatus { file_paths: vec![], is_dirty: false }
     }
 
     fn dirty_status() -> WindowStatus {
-        WindowStatus { file_path: Some("/tmp/x.md".to_string()), is_dirty: true }
+        WindowStatus { file_paths: vec!["/tmp/x.md".to_string()], is_dirty: true }
     }
 
     #[test]
@@ -925,11 +944,22 @@ mod tests {
     }
 
     #[test]
+    fn main_window_not_empty_when_only_a_background_tab_has_a_file() {
+        let pending = HashMap::new();
+        let mut statuses = HashMap::new();
+        statuses.insert("main".to_string(), WindowStatus {
+            file_paths: vec!["/tmp/other.md".to_string()],
+            is_dirty: false,
+        });
+        assert!(!is_main_window_empty(&["main".to_string()], &pending, &statuses));
+    }
+
+    #[test]
     fn main_window_not_empty_with_file_loaded_but_not_dirty() {
         let pending = HashMap::new();
         let mut statuses = HashMap::new();
         statuses.insert("main".to_string(), WindowStatus {
-            file_path: Some("/tmp/loaded.md".to_string()),
+            file_paths: vec!["/tmp/loaded.md".to_string()],
             is_dirty: false,
         });
         assert!(!is_main_window_empty(&["main".to_string()], &pending, &statuses));
@@ -984,11 +1014,11 @@ mod tests {
     fn find_window_matches_exact_path() {
         let mut statuses = HashMap::new();
         statuses.insert("main".to_string(), WindowStatus {
-            file_path: Some("/tmp/a.md".to_string()),
+            file_paths: vec!["/tmp/a.md".to_string()],
             is_dirty: false,
         });
         statuses.insert("window_0".to_string(), WindowStatus {
-            file_path: Some("/tmp/b.md".to_string()),
+            file_paths: vec!["/tmp/b.md".to_string()],
             is_dirty: true,
         });
         assert_eq!(find_window_with_path("/tmp/b.md", &statuses), Some("window_0".to_string()));
@@ -999,7 +1029,7 @@ mod tests {
     fn find_window_none_when_path_not_open() {
         let mut statuses = HashMap::new();
         statuses.insert("main".to_string(), WindowStatus {
-            file_path: Some("/tmp/a.md".to_string()),
+            file_paths: vec!["/tmp/a.md".to_string()],
             is_dirty: false,
         });
         statuses.insert("window_0".to_string(), empty_status());
@@ -1011,11 +1041,29 @@ mod tests {
     fn find_window_normalizes_separators_and_trailing_slashes() {
         let mut statuses = HashMap::new();
         statuses.insert("main".to_string(), WindowStatus {
-            file_path: Some("C:\\Docs\\note.md".to_string()),
+            file_paths: vec!["C:\\Docs\\note.md".to_string()],
             is_dirty: false,
         });
         assert_eq!(find_window_with_path("C:/Docs/note.md", &statuses), Some("main".to_string()));
         assert_eq!(find_window_with_path("C:/Docs/note.md/", &statuses), Some("main".to_string()));
+    }
+
+    #[test]
+    fn find_window_matches_a_file_in_a_background_tab() {
+        // Tabs mode: the window shows one document, but every tab's file is open.
+        let mut statuses = HashMap::new();
+        statuses.insert("main".to_string(), WindowStatus {
+            file_paths: vec!["/tmp/a.md".to_string(), "/tmp/b.md".to_string(), "/tmp/c.md".to_string()],
+            is_dirty: false,
+        });
+        statuses.insert("window_0".to_string(), WindowStatus {
+            file_paths: vec!["/tmp/d.md".to_string()],
+            is_dirty: false,
+        });
+        assert_eq!(find_window_with_path("/tmp/b.md", &statuses), Some("main".to_string()));
+        assert_eq!(find_window_with_path("/tmp/c.md", &statuses), Some("main".to_string()));
+        assert_eq!(find_window_with_path("/tmp/d.md", &statuses), Some("window_0".to_string()));
+        assert_eq!(find_window_with_path("/tmp/e.md", &statuses), None);
     }
 
     #[test]

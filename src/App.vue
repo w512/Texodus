@@ -77,6 +77,7 @@ import { useMarkdownPreview } from './composables/useMarkdownPreview';
 import { useFileWatch } from './composables/useFileWatch';
 import { useWorkspaceWatch } from './composables/useWorkspaceWatch';
 import { useAutoSave } from './composables/useAutoSave';
+import { listenForTabActivation, useWindowStatus } from './composables/useWindowStatus';
 import { installWindowCloseHandler } from './services/windowCloseService';
 import { cleanupTauriEventListeners } from './utils/tauriEventCleanup';
 import { useSessionRestore } from './composables/useSessionRestore';
@@ -96,6 +97,7 @@ const { getEditorView } = useMarkdownPreview();
 useFileWatch(editorStore);
 useWorkspaceWatch();
 useAutoSave(editorStore);
+useWindowStatus(editorStore);
 const restoreTabs = useSessionRestore(editorStore);
 
 const handleFormat = (format: string) => applyFormat(format, getEditorView());
@@ -166,19 +168,8 @@ watch(
 );
 
 watch(
-  [() => editorStore.filePath, () => editorStore.isDirty, () => settingsStore.documentMode],
-  () => {
-    void updateWindowTitle(editorStore);
-    // Report window status to Rust. documentMode is included so the backend
-    // can route OS "Open With" files into a tab (tabs mode) vs a new window.
-    void invoke('report_window_status', {
-      path: editorStore.filePath,
-      isDirty: editorStore.isDirty,
-      documentMode: settingsStore.documentMode
-    }).catch((e) => {
-      console.warn('Failed to report window status:', e);
-    });
-  },
+  [() => editorStore.filePath, () => editorStore.isDirty],
+  () => { void updateWindowTitle(editorStore); },
   { immediate: true }
 );
 
@@ -188,6 +179,7 @@ type Unlisten = (() => void) | null;
 let unlistenClose: Unlisten = null;
 let unlistenDrop: Unlisten = null;
 let unlistenFileOpen: Unlisten = null;
+let unlistenTabActivation: Unlisten = null;
 let unlistenFocus: Unlisten = null;
 
 // Drains the Rust-side pending-file queue. Used both at mount (to pick up
@@ -294,6 +286,13 @@ onMounted(async () => {
     console.warn('onDragDropEvent not available:', e);
   }
 
+  // Rust found a file we hold in a background tab (see useWindowStatus).
+  try {
+    unlistenTabActivation = await listenForTabActivation(editorStore);
+  } catch (e) {
+    console.warn('Tab activation listener not available:', e);
+  }
+
   // Subscribe BEFORE draining: if a second `open-file-pending` fires between
   // the listener attach and the initial drain, we still catch it.
   try {
@@ -308,7 +307,9 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopSidebarResize();
-  cleanupTauriEventListeners([unlistenClose, unlistenDrop, unlistenFileOpen, unlistenFocus]);
+  cleanupTauriEventListeners([
+    unlistenClose, unlistenDrop, unlistenFileOpen, unlistenFocus, unlistenTabActivation,
+  ]);
 });
 </script>
 
