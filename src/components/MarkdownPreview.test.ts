@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import { useEditorStore } from '../stores/editor';
+import { useSettingsStore } from '../stores/settings';
+import { renderMermaidBlocks } from '../services/mermaidRenderer';
 import MarkdownPreview from './MarkdownPreview.vue';
 import { convertFileSrc } from '@tauri-apps/api/core';
 
@@ -164,6 +167,119 @@ describe('task checkboxes', () => {
     await wrapper.findAll('input[data-task]')[2].trigger('click');
 
     expect(useEditorStore().content).toBe('- [ ] a\n\nBreak.\n\n    - [ ] code\n\n- [x] b\n- [x] c\n');
+    wrapper.unmount();
+  });
+});
+
+// In `focus` the preview pane is not on screen, yet it re-rendered on every
+// pause in typing: parse, sanitise, patch the DOM, mermaid, Prism, all for
+// nobody. It now waits until it is shown again — and then renders at once,
+// because the scroll position of the pane is restored from the new text.
+describe('rendering while the preview is hidden', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  /** Mounts the preview with the layout already set. */
+  async function mountInLayout(layout: 'focus' | 'split' | 'preview', markdown: string) {
+    setActivePinia(createPinia());
+    const settings = useSettingsStore();
+    settings.setLayoutMode(layout);
+    const store = useEditorStore();
+    store.loadFile(markdown, '/docs/note.md');
+    const wrapper = mount(MarkdownPreview, { attachTo: document.body });
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    vi.mocked(renderMermaidBlocks).mockClear();
+    return { settings, store, wrapper };
+  }
+
+  const settle = async () => {
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+  };
+
+  it('renders nothing in focus, however long the document is edited', async () => {
+    const { store, wrapper } = await mountInLayout('focus', '# Title\n\nfirst version');
+    expect(wrapper.element.innerHTML).toBe('');
+
+    for (const text of ['one', 'two', 'three']) {
+      store.updateContent(`# Title\n\n${text}`);
+      await settle();
+    }
+
+    expect(wrapper.element.innerHTML).toBe('');
+    expect(renderMermaidBlocks).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('renders the latest text, once, as soon as focus is left', async () => {
+    const { settings, store, wrapper } = await mountInLayout('focus', '# Title\n\nfirst version');
+    for (const text of ['one', 'two', 'three']) {
+      store.updateContent(`# Title\n\n${text}`);
+      await settle();
+    }
+
+    settings.setLayoutMode('split');
+    await nextTick();
+    await flushPromises(); // no debounce to wait out: the pane is about to be positioned
+
+    expect(wrapper.text()).toContain('three');
+    expect(wrapper.text()).not.toContain('first version');
+    expect(renderMermaidBlocks).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('does not render a pending edit that focus overtook', async () => {
+    const { settings, store, wrapper } = await mountInLayout('split', 'before');
+    store.updateContent('typed just before switching');
+    await nextTick();
+    settings.setLayoutMode('focus'); // inside the debounce window
+    await settle();
+
+    expect(wrapper.text()).toContain('before');
+    expect(wrapper.text()).not.toContain('typed just before switching');
+    expect(renderMermaidBlocks).not.toHaveBeenCalled();
+
+    settings.setLayoutMode('preview');
+    await nextTick();
+    await flushPromises();
+    expect(wrapper.text()).toContain('typed just before switching');
+    wrapper.unmount();
+  });
+
+  it('keeps a theme or file change for later, and applies it when shown', async () => {
+    const { settings, store, wrapper } = await mountInLayout('focus', 'one');
+    store.loadFile('another file', '/docs/other.md');
+    await settle();
+    expect(wrapper.element.innerHTML).toBe('');
+
+    settings.setLayoutMode('preview');
+    await nextTick();
+    await flushPromises();
+    expect(wrapper.text()).toContain('another file');
+    wrapper.unmount();
+  });
+
+  it.each(['split', 'preview'] as const)('still renders as before while the layout is %s', async (layout) => {
+    const { store, wrapper } = await mountInLayout(layout, 'start');
+    expect(wrapper.text()).toContain('start');
+
+    store.updateContent('edited');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(wrapper.text()).toContain('start'); // still inside the debounce
+    await settle();
+
+    expect(wrapper.text()).toContain('edited');
+    wrapper.unmount();
+  });
+
+  it('does not delay a switch between the layouts that show the preview', async () => {
+    const { settings, wrapper } = await mountInLayout('split', 'steady');
+    settings.setLayoutMode('preview');
+    await nextTick();
+
+    expect(renderMermaidBlocks).not.toHaveBeenCalled(); // nothing was stale, nothing re-rendered
+    expect(wrapper.text()).toContain('steady');
     wrapper.unmount();
   });
 });

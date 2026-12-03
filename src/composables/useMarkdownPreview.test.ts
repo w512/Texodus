@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
@@ -168,6 +168,95 @@ describe('scroll position across layout changes', () => {
     measure();
     expect(view.scrollDOM.scrollTop).toBe(80);
     expect(preview.scrollTop).toBe(160);
+  });
+
+  // A preview that was hidden does not render, so until it catches up its
+  // anchors describe the text from before the edits. Positioning it from them
+  // would put the pane in the wrong place, and the render that follows would
+  // move the content under the reader.
+  describe('when the preview has to catch up first', () => {
+    let finish: () => void;
+    let flush: Mock<() => Promise<void> | null>;
+
+    beforeEach(() => {
+      const caughtUp = new Promise<void>((resolve) => { finish = resolve; });
+      flush = vi.fn(() => caughtUp);
+      sync.setPreviewFlush(flush);
+    });
+
+    afterEach(() => sync.setPreviewFlush(null));
+
+    const settle = async () => {
+      finish();
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    it('positions the preview only once it is up to date, from its new geometry', async () => {
+      view.scrollDOM.scrollTop = 210; // source line 10.5
+      const line = sync.captureScrollPosition('focus')!;
+      sync.restoreScrollPosition(line, 'preview');
+      expect(preview.scrollTop).toBe(0); // not from the stale anchors
+
+      previewStep = 800; // the render that brought it up to date moved everything
+      await settle();
+
+      expect(preview.scrollTop).toBe(840);
+    });
+
+    it('does not hold the editor back while the preview catches up', async () => {
+      view.scrollDOM.scrollTop = 210;
+      const line = sync.captureScrollPosition('focus')!;
+      lineHeight = 40;
+      sync.restoreScrollPosition(line, 'split');
+      measure();
+
+      expect(view.scrollDOM.scrollTop).toBe(420); // editor placed at once
+      expect(preview.scrollTop).toBe(0); // preview waits
+
+      previewStep = 600;
+      await settle();
+      expect(preview.scrollTop).toBe(630);
+    });
+
+    it('keeps the two panes from syncing until the preview is positioned', async () => {
+      const line = sync.captureScrollPosition('focus')!;
+      sync.restoreScrollPosition(line, 'preview');
+
+      view.scrollDOM.scrollTop = 100;
+      sync.syncFromEditor();
+      expect(frames).toHaveLength(0); // still restoring: ignored
+
+      await settle();
+      view.scrollDOM.scrollTop = 120;
+      sync.syncFromEditor();
+      expect(frames).toHaveLength(1);
+    });
+
+    it('ignores the catch-up of a restoration another mode switch superseded', async () => {
+      view.scrollDOM.scrollTop = 210;
+      sync.restoreScrollPosition(sync.captureScrollPosition('focus')!, 'preview');
+      preview.scrollTop = 160;
+      sync.restoreScrollPosition(sync.captureScrollPosition('preview')!, 'focus');
+
+      await settle();
+
+      expect(preview.scrollTop).toBe(160); // the first restoration did not land late
+    });
+
+    it('never asks the preview to render when it is not going to be shown', () => {
+      sync.restoreScrollPosition(sync.captureScrollPosition('preview')!, 'focus');
+      expect(flush).not.toHaveBeenCalled();
+    });
+
+    it('stays synchronous when the preview is already current', () => {
+      sync.setPreviewFlush(() => null);
+      view.scrollDOM.scrollTop = 210;
+      const line = sync.captureScrollPosition('focus')!;
+      previewStep = 600;
+      sync.restoreScrollPosition(line, 'preview');
+      expect(preview.scrollTop).toBe(630); // no waiting
+    });
   });
 
   it('accounts for editor padding in both directions', () => {

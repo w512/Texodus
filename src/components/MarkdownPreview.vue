@@ -31,7 +31,7 @@ import { showToast } from '../utils/toast';
 
 const editorStore = useEditorStore();
 const settingsStore = useSettingsStore();
-const { setPreviewElement, syncFromPreview } = useMarkdownPreview();
+const { setPreviewElement, setPreviewFlush, syncFromPreview } = useMarkdownPreview();
 const { refresh: refreshSearch } = useDocumentSearch();
 const { isDarkTheme } = useResolvedTheme();
 const previewRef = ref<HTMLElement | null>(null);
@@ -39,6 +39,63 @@ const previewRef = ref<HTMLElement | null>(null);
 // Debounce rendering (§6.2)
 let renderTimer: ReturnType<typeof setTimeout> | null = null;
 const DEBOUNCE_MS = 120;
+
+// `focus` hides the preview pane, and rendering it there is parse, sanitise,
+// DOM patch, mermaid and Prism for nobody — on every pause in typing. While
+// hidden a render is only *owed*: `stale` records that the DOM is behind the
+// document, and it is paid the moment the pane is shown again.
+let stale = false;
+const isHidden = () => settingsStore.layoutMode === 'focus';
+
+// Renders in flight, and the newest one. A run that a newer one superseded
+// returns early, so "done" means no run is left.
+let rendering = 0;
+let latestRender: Promise<void> = Promise.resolve();
+
+function startRender(): Promise<void> {
+  rendering++;
+  latestRender = renderMarkdown().finally(() => { rendering--; });
+  return latestRender;
+}
+
+/** Asks for a render: debounced when the pane is visible, owed when it is not. */
+function scheduleRender() {
+  if (renderTimer) clearTimeout(renderTimer);
+  renderTimer = null;
+  if (isHidden()) {
+    stale = true;
+    return;
+  }
+  renderTimer = setTimeout(() => {
+    renderTimer = null;
+    void startRender();
+  }, DEBOUNCE_MS);
+}
+
+/** Renders now, ahead of any debounce. */
+function renderNow() {
+  if (renderTimer) clearTimeout(renderTimer);
+  renderTimer = null;
+  stale = false;
+  void startRender();
+}
+
+/**
+ * For whoever positions the pane after a layout change (`useMarkdownPreview`):
+ * brings the preview up to date and resolves once it is. Null when it already
+ * is, so the common switch between split and preview stays synchronous.
+ *
+ * The scroll position is worked out from the `data-source-line` anchors, which
+ * are attached at the very end of a render — an old render's anchors describe
+ * the old text, so waiting is not optional.
+ */
+function flushRender(): Promise<void> | null {
+  if (!stale && renderTimer === null && rendering === 0) return null;
+  if (stale || renderTimer !== null) renderNow();
+  return (async () => {
+    while (rendering > 0) await latestRender;
+  })();
+}
 
 // Cached last-rendered HTML — lets us skip a DOM thrash when content arrives
 // unchanged (e.g. theme reflow re-triggers render but the markdown didn't
@@ -173,10 +230,7 @@ const renderMarkdown = async () => {
 
 watch(
   () => editorStore.content,
-  () => {
-    if (renderTimer) clearTimeout(renderTimer);
-    renderTimer = setTimeout(renderMarkdown, DEBOUNCE_MS);
-  },
+  scheduleRender,
   { immediate: true }
 );
 
@@ -186,8 +240,7 @@ watch(
     // Theme switch: force a fresh write so mermaid blocks pick up the new
     // theme. Without this the previous run's themed SVGs would persist.
     forceRerender = true;
-    if (renderTimer) clearTimeout(renderTimer);
-    renderTimer = setTimeout(renderMarkdown, DEBOUNCE_MS);
+    scheduleRender();
   }
 );
 
@@ -199,9 +252,28 @@ watch(
   () => editorStore.filePath,
   () => {
     forceRerender = true;
-    if (renderTimer) clearTimeout(renderTimer);
-    renderTimer = setTimeout(renderMarkdown, DEBOUNCE_MS);
+    scheduleRender();
   }
+);
+
+// Leaving `focus` brings the preview back: catch up before it is shown and
+// positioned. Entering it, a render still waiting out its debounce is moot.
+// Runs ahead of the DOM update, so the render's synchronous part is done by
+// the time the pane appears.
+watch(
+  () => settingsStore.layoutMode,
+  (mode) => {
+    if (mode === 'focus') {
+      if (renderTimer) {
+        clearTimeout(renderTimer);
+        renderTimer = null;
+        stale = true;
+      }
+    } else if (stale) {
+      renderNow();
+    }
+  },
+  { flush: 'pre' }
 );
 
 const toggleMarkdownCheckbox = (index: number) => {
@@ -327,12 +399,14 @@ const handleScroll = (e: Event) => {
 
 onMounted(() => {
   setPreviewElement(previewRef.value);
+  setPreviewFlush(flushRender);
 });
 
 onUnmounted(() => {
   if (renderTimer) clearTimeout(renderTimer);
   if (scrollHideTimer) clearTimeout(scrollHideTimer);
   setPreviewElement(null);
+  setPreviewFlush(null);
 });
 </script>
 

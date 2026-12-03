@@ -36,6 +36,11 @@ import { type LayoutMode, useSettingsStore } from '../stores/settings';
 let editorView: EditorView | null = null;
 let previewEl: HTMLElement | null = null;
 
+// Provided by the preview: brings it up to date and resolves once it is, or
+// returns null when it already is. A preview that was hidden (layout `focus`)
+// does not render, so its anchors describe the text from before the edits.
+let flushPreview: (() => Promise<void> | null) | null = null;
+
 // Skip the write if the follower is already within this many pixels of target.
 const SYNC_THRESHOLD_PX = 1;
 // Tolerance for recognising our own programmatic scroll coming back as an echo.
@@ -265,9 +270,22 @@ export function useMarkdownPreview() {
         previewEl.scrollTop = interpolateAnchors(anchors, 'line', line, 'top');
         expectedPreviewTop = previewEl.scrollTop;
       };
-      if (mode === 'preview' || !view) {
+      // The preview is positioned from its anchors, so it must have caught up
+      // with the text first. Usually it has, and this stays synchronous; coming
+      // back from `focus` it may have to render, and the pane waits for that.
+      const catchingUp = mode === 'focus' ? null : (flushPreview?.() ?? null);
+      const finish = () => {
         restorePreview();
         restoringLayout = false;
+      };
+      const finishPreview = () => {
+        if (!catchingUp) return finish();
+        void catchingUp.then(() => {
+          if (generation === layoutGeneration) finish();
+        });
+      };
+      if (mode === 'preview' || !view) {
+        finishPreview();
         return;
       }
       // First ask CodeMirror to render and measure the target source line:
@@ -283,8 +301,7 @@ export function useMarkdownPreview() {
             if (generation !== layoutGeneration || view !== editorView) return;
             view.scrollDOM.scrollTop = top;
             expectedEditorTop = view.scrollDOM.scrollTop;
-            restorePreview();
-            restoringLayout = false;
+            finishPreview();
           },
         });
       });
@@ -299,6 +316,9 @@ export function useMarkdownPreview() {
       previewEl = el;
       expectedPreviewTop = null;
       cachedAnchors = null;
+    },
+    setPreviewFlush(flush: (() => Promise<void> | null) | null) {
+      flushPreview = flush;
     },
     // Consumers such as search and formatting should still target only the
     // visible panes, even though both components now stay mounted.
