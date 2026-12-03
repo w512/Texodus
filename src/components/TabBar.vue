@@ -1,5 +1,5 @@
 <template>
-  <div v-if="isVisible" class="tab-bar" role="tablist">
+  <div v-if="isVisible" ref="tabBarRef" class="tab-bar" role="tablist">
     <button
       v-for="tab in editorStore.tabs"
       :key="tab.id"
@@ -8,7 +8,8 @@
         active: tab.id === editorStore.activeTabId,
         dirty: tab.isDirty,
         dragging: dragState.id === tab.id,
-        'drag-over': dragState.beforeId === tab.id,
+        'drag-over': dragState.dropBefore === tab.id,
+        'drag-over-end': dragState.dropAtEnd && tab.id === lastTabId,
       }"
       role="tab"
       :aria-selected="tab.id === editorStore.activeTabId"
@@ -67,6 +68,7 @@ import { useEditorStore, type Tab } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
 import { confirmCloseTabs, showToast, updateWindowTitle } from '../services/fileService';
 import { basename } from '../utils/path';
+import { tabDropIndex } from '../utils/tabDrop';
 import { flushPendingSave } from '../composables/useAutoSave';
 import ContextMenu from './ContextMenu.vue';
 import { documentTitleFromContent } from '../services/documentTitleService';
@@ -106,7 +108,23 @@ const contextMenu = ref({ visible: false, x: 0, y: 0, tabId: '' });
 // ── Drag-to-reorder ─────────────────────────────────────────────────────────
 
 const DRAG_THRESHOLD_PX = 5;
-const dragState = ref<{ id: string; beforeId: string | null }>({ id: '', beforeId: null });
+// How far above or below the bar the pointer may stray, mid-drag, and still be
+// "on" it. Releasing further away abandons the drag instead of reordering.
+const DRAG_VERTICAL_SLACK_PX = 24;
+
+// Where releasing the dragged tab would put it: before tab `dropBefore`, or at
+// the end of the strip. Neither is set when releasing would change nothing —
+// over its own slot, or away from the bar — and then nothing is shown or done.
+interface DragState {
+  id: string;
+  dropBefore: string | null;
+  dropAtEnd: boolean;
+}
+const noDrag = (): DragState => ({ id: '', dropBefore: null, dropAtEnd: false });
+
+const tabBarRef = ref<HTMLElement | null>(null);
+const dragState = ref<DragState>(noDrag());
+const lastTabId = computed(() => editorStore.tabs[editorStore.tabs.length - 1]?.id ?? '');
 let dragCandidate: { id: string; startX: number; startY: number } | null = null;
 let suppressClick = false;
 
@@ -135,36 +153,41 @@ function handleDragMove(e: PointerEvent) {
     dragState.value.id = dragCandidate.id;
     suppressClick = true;
   }
-  // Find which tab the pointer is over.
-  const el = document.elementFromPoint(e.clientX, e.clientY);
-  const tabBtn = el?.closest<HTMLElement>('[data-tab-id]');
-  if (tabBtn) {
-    const overId = tabBtn.dataset.tabId!;
-    if (overId !== dragState.value.id) {
-      dragState.value.beforeId = overId;
-    } else {
-      dragState.value.beforeId = null;
-    }
-  } else {
-    // Past the last tab — drop at end.
-    dragState.value.beforeId = null;
-  }
+  updateDropTarget(e.clientX, e.clientY);
+}
+
+/** Works out where the dragged tab would land with the pointer at (x, y). */
+function updateDropTarget(x: number, y: number) {
+  const drag = dragState.value;
+  drag.dropBefore = null;
+  drag.dropAtEnd = false;
+
+  const bar = tabBarRef.value;
+  if (!bar) return;
+  const bounds = bar.getBoundingClientRect();
+  if (y < bounds.top - DRAG_VERTICAL_SLACK_PX || y > bounds.bottom + DRAG_VERTICAL_SLACK_PX) return;
+
+  // The DOM lists the tabs in store order, so an index here is an index there.
+  const tabs = Array.from(bar.querySelectorAll<HTMLElement>('[data-tab-id]'));
+  const ids = tabs.map((tab) => tab.dataset.tabId!);
+  const spans = tabs.map((tab) => {
+    const { left, right } = tab.getBoundingClientRect();
+    return { left, right };
+  });
+  const index = tabDropIndex(spans, ids.indexOf(drag.id), x);
+  if (index === null) return;
+  if (index >= ids.length) drag.dropAtEnd = true;
+  else drag.dropBefore = ids[index];
 }
 
 function handleDragEnd() {
   detachDragListeners();
-  const { id, beforeId } = dragState.value;
+  const { id, dropBefore, dropAtEnd } = dragState.value;
   endDrag();
-  if (id && beforeId) {
-    editorStore.moveTab(id, beforeId);
-  } else if (id && !beforeId && dragCandidate) {
-    // Dropped past the last tab — move to end.
-    const lastTab = editorStore.tabs[editorStore.tabs.length - 1];
-    if (lastTab && lastTab.id !== id) {
-      editorStore.moveTab(id, lastTab.id);
-      // moveTab inserts before, so swap to move after.
-      editorStore.moveTab(lastTab.id, id);
-    }
+  if (id && dropBefore) {
+    editorStore.moveTab(id, dropBefore);
+  } else if (id && dropAtEnd) {
+    editorStore.moveTab(id, ''); // no such tab to go before: the tab goes last
   }
   dragCandidate = null;
 }
@@ -176,7 +199,14 @@ function cancelDrag() {
 }
 
 function endDrag() {
-  dragState.value = { id: '', beforeId: null };
+  const wasDragging = dragState.value.id !== '';
+  dragState.value = noDrag();
+  // A drag swallows the click that ends it (see handleTabClick) — but only if
+  // that click reaches a tab. Released over another tab or away from the bar,
+  // the browser sends it to the nearest common ancestor instead, and the flag
+  // would stay set and eat the next real click. The click follows pointerup
+  // within the same event, so it is still swallowed before this timer runs.
+  if (wasDragging) window.setTimeout(() => { suppressClick = false; }, 0);
 }
 
 function handleTabClick(id: string) {
@@ -308,6 +338,10 @@ onUnmounted(() => {
 
 .tab.drag-over {
   box-shadow: inset 2px 0 0 var(--accent-color);
+}
+/* Landing last: the marker sits on the right edge of the last tab. */
+.tab.drag-over-end {
+  box-shadow: inset -2px 0 0 var(--accent-color);
 }
 
 .tab-label {
