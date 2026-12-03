@@ -60,10 +60,15 @@ impl QuitState {
         if !self.requested || self.closing.is_some() {
             return None;
         }
-        let label = pick_target_window_label(windows)?;
-        if !self.ready.contains(&label) {
-            return None;
-        }
+        // A window that has not reported ready — still loading, or its frontend
+        // failed — cannot be asked about its edits yet, so it cannot be closed.
+        // It must not hold up the others either: pick among the ready ones.
+        let ready: Vec<(String, bool)> = windows
+            .iter()
+            .filter(|(label, _)| self.ready.contains(label))
+            .cloned()
+            .collect();
+        let label = pick_target_window_label(&ready)?;
         self.closing = Some(label.clone());
         Some(label)
     }
@@ -366,10 +371,36 @@ fn find_window_with_pending_path(
     path: &str,
     pending: &HashMap<String, Vec<String>>,
 ) -> Option<String> {
+    let needle = normalize_path_for_compare(path);
     pending
         .iter()
-        .find(|(_, queue)| queue.iter().any(|queued| queued == path))
+        .find(|(_, queue)| queue.iter().any(|queued| normalize_path_for_compare(queued) == needle))
         .map(|(label, _)| label.clone())
+}
+
+/// Where a file is, as far as the backend can tell.
+#[derive(Debug, PartialEq, Eq)]
+enum FileLocation {
+    /// Open in this window.
+    Open(String),
+    /// Queued for this window, which has not loaded it yet.
+    Queued(String),
+}
+
+/// Pure helper: the window that has `path` open, or is about to.
+///
+/// A window created for a file queues it and reports no status until its
+/// frontend has loaded; in that gap the file is open nowhere yet, and a second
+/// request for it (a double Cmd+click, Open Recent twice) would build a second
+/// window with the same file — two buffers that diverge on edit.
+fn locate_file(
+    path: &str,
+    statuses: &HashMap<String, WindowStatus>,
+    pending: &HashMap<String, Vec<String>>,
+) -> Option<FileLocation> {
+    find_window_with_path(path, statuses)
+        .map(FileLocation::Open)
+        .or_else(|| find_window_with_pending_path(path, pending).map(FileLocation::Queued))
 }
 
 /// Forward slashes, no trailing separator — mirrors the frontend's
@@ -625,8 +656,9 @@ fn list_system_fonts() -> Vec<String> {
 }
 
 /// Focuses the window that already has `path` open in any of its tabs (as
-/// reported through `report_window_status`) and has it show that file.
-/// Returns true when one was found and focused, so the frontend can skip
+/// reported through `report_window_status`) and has it show that file — or the
+/// one that is still starting up with the file queued for it. Returns true
+/// when one was found, so the frontend can skip
 /// opening a duplicate buffer of the same file. Safe to expose to the webview:
 /// it grants no scope and reads no file — worst case a hostile call shuffles
 /// window focus or switches a tab.
@@ -636,12 +668,22 @@ fn focus_window_with_path(
     path: String,
     state: tauri::State<'_, AppState>,
 ) -> bool {
-    let label = state
-        .window_statuses
-        .lock()
-        .ok()
-        .and_then(|statuses| find_window_with_path(&path, &statuses));
-    label.is_some_and(|l| focus_window_showing(&app, &l, &path))
+    // Same lock order as `main_window_is_empty`: queue first, then statuses.
+    let location = match (state.pending_files.lock(), state.window_statuses.lock()) {
+        (Ok(pending), Ok(statuses)) => locate_file(&path, &statuses, &pending),
+        _ => None,
+    };
+    match location {
+        Some(FileLocation::Open(label)) => focus_window_showing(&app, &label, &path),
+        // The window is on its way and will open the file itself. Raising it is
+        // best-effort — it may not exist yet — but the file is taken care of
+        // either way, so the caller must not open it again.
+        Some(FileLocation::Queued(label)) => {
+            focus_window(&app, &label);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Reveals only paths already covered by the trusted runtime fs scope. Scope
@@ -841,6 +883,42 @@ mod tests {
         quit.window_destroyed("main");
         assert!(quit.ready.is_empty());
         assert_eq!(quit.next_window(&[]), None);
+    }
+
+    // A window whose frontend never reported ready — it is still loading, or
+    // it failed to — used to be picked as the one to close (it is focused, or
+    // `main`) and, not being ready, stopped the whole quit: Cmd+Q did nothing
+    // while every other window was waiting to be asked about its edits.
+    #[test]
+    fn quit_goes_on_with_the_windows_that_are_ready() {
+        let windows = vec![("main".into(), true), ("window_0".into(), false)];
+        let mut quit = QuitState { requested: true, ..Default::default() };
+        quit.ready.insert("window_0".into()); // `main` never reports
+        assert_eq!(quit.next_window(&windows), Some("window_0".into()));
+    }
+
+    #[test]
+    fn quit_prefers_the_focused_window_among_those_ready() {
+        let windows = vec![
+            ("main".into(), false),
+            ("window_0".into(), false),
+            ("window_1".into(), true),
+        ];
+        let mut quit = QuitState { requested: true, ..Default::default() };
+        quit.ready.extend(["main".into(), "window_1".into()]);
+        assert_eq!(quit.next_window(&windows), Some("window_1".into()));
+        quit.window_destroyed("window_1");
+        assert_eq!(quit.next_window(&windows[..2]), Some("main".into()));
+    }
+
+    #[test]
+    fn quit_waits_while_no_window_is_ready() {
+        let windows = vec![("main".into(), true), ("window_0".into(), false)];
+        let mut quit = QuitState { requested: true, ..Default::default() };
+        assert_eq!(quit.next_window(&windows), None);
+        // …and picks one up the moment it reports.
+        quit.ready.insert("main".into());
+        assert_eq!(quit.next_window(&windows), Some("main".into()));
     }
 
     #[cfg(desktop)]
@@ -1204,6 +1282,70 @@ mod tests {
         let mut statuses = HashMap::new();
         statuses.insert("main".to_string(), empty_status());
         assert_eq!(find_window_with_path("/tmp/a.md", &statuses), None);
+    }
+
+    // ── locate_file ─────────────────────────────────────────────────────
+
+    #[test]
+    fn locate_file_finds_an_open_file() {
+        let mut statuses = HashMap::new();
+        statuses.insert("main".to_string(), WindowStatus {
+            file_paths: vec!["/tmp/a.md".to_string(), "/tmp/b.md".to_string()],
+            is_dirty: false,
+        });
+        assert_eq!(
+            locate_file("/tmp/b.md", &statuses, &HashMap::new()),
+            Some(FileLocation::Open("main".to_string()))
+        );
+    }
+
+    // The gap this exists for: `open_new_window(path)` queues the file and the
+    // new window reports nothing until its frontend has loaded.
+    #[test]
+    fn locate_file_finds_a_file_queued_for_a_window_that_is_still_starting() {
+        let mut pending = HashMap::new();
+        pending.insert("window_3".to_string(), vec!["/tmp/c.md".to_string()]);
+        assert_eq!(
+            locate_file("/tmp/c.md", &HashMap::new(), &pending),
+            Some(FileLocation::Queued("window_3".to_string()))
+        );
+    }
+
+    #[test]
+    fn locate_file_prefers_the_window_that_has_it_open() {
+        let mut statuses = HashMap::new();
+        statuses.insert("main".to_string(), WindowStatus {
+            file_paths: vec!["/tmp/a.md".to_string()],
+            is_dirty: false,
+        });
+        let mut pending = HashMap::new();
+        pending.insert("window_1".to_string(), vec!["/tmp/a.md".to_string()]);
+        assert_eq!(
+            locate_file("/tmp/a.md", &statuses, &pending),
+            Some(FileLocation::Open("main".to_string()))
+        );
+    }
+
+    #[test]
+    fn locate_file_is_none_for_a_file_nobody_has() {
+        let mut statuses = HashMap::new();
+        statuses.insert("main".to_string(), empty_status());
+        let mut pending = HashMap::new();
+        pending.insert("window_1".to_string(), vec!["/tmp/other.md".to_string()]);
+        pending.insert("window_2".to_string(), vec![]);
+        assert_eq!(locate_file("/tmp/a.md", &statuses, &pending), None);
+    }
+
+    #[test]
+    fn locate_file_matches_a_queued_path_spelled_with_other_separators() {
+        // The queue holds what `open_new_window` was given (forward slashes
+        // from the frontend); an "Open With" arrives with the OS spelling.
+        let mut pending = HashMap::new();
+        pending.insert("window_0".to_string(), vec!["C:/Docs/note.md".to_string()]);
+        assert_eq!(
+            locate_file("C:\\Docs\\note.md", &HashMap::new(), &pending),
+            Some(FileLocation::Queued("window_0".to_string()))
+        );
     }
 
     // ── find_window_with_pending_path ───────────────────────────────────
