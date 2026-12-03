@@ -67,7 +67,24 @@ const BLOCK_ENVIRONMENT_TEX = new RegExp(
 );
 
 // ponytail: support opaque #RGB/#RRGGBB only; add alpha forms when requested.
-const HEX_COLOR = /(?<![\w])#[\da-f]{3}(?:[\da-f]{3})?(?![\w])/i;
+const HEX_COLOR_AT = /#[\da-f]{3}(?:[\da-f]{3})?(?![\w])/iy;
+
+/**
+ * Index of the first `#rgb` / `#rrggbb` colour that does not continue a word —
+ * what `(?<![\w])#[\da-f]{3}(?:[\da-f]{3})?(?![\w])` finds, without scanning for it.
+ * The lexer asks this about the *rest of the paragraph* for every piece of text
+ * it cuts, and a regex with a lookbehind walks the whole rest each time even
+ * when there is no `#` in it: a long paragraph cost its length squared.
+ * `indexOf` runs at memory speed, and only a real `#` gets looked at.
+ */
+export function findHexColorStart(src: string): number | undefined {
+  for (let i = src.indexOf('#'); i >= 0; i = src.indexOf('#', i + 1)) {
+    if (i > 0 && /\w/.test(src[i - 1])) continue;
+    HEX_COLOR_AT.lastIndex = i;
+    if (HEX_COLOR_AT.test(src)) return i;
+  }
+  return undefined;
+}
 
 interface HexColorToken extends Tokens.Generic {
   type: 'inlineColorSwatch';
@@ -94,9 +111,7 @@ function colorSwatches(): MarkedExtension {
     extensions: [{
       name: 'inlineColorSwatch',
       level: 'inline',
-      start(src) {
-        return HEX_COLOR.exec(src)?.index;
-      },
+      start: findHexColorStart,
       tokenizer(src) {
         const match = /^#[\da-f]{3}(?:[\da-f]{3})?(?![\w])/i.exec(src);
         if (!match) return;
@@ -117,21 +132,39 @@ function colorSwatches(): MarkedExtension {
   };
 }
 
-type TexDelimiter = { open: string; close: string; displayMode: boolean };
+/**
+ * How many characters of formula may sit between an inline opening delimiter
+ * and its closing one. Prose is full of lone dollars — "$5", "$HOME" — and each
+ * one sets off a search for a partner; with nothing to stop it, that search
+ * runs to the end of the paragraph and fails, so a paragraph with n of them
+ * cost n² (4000 prices took 1.2 s on every render). Inline math is short, so
+ * the search gives up after a bound. A lone `$` is the ambiguous one and gets
+ * the tight bound; `$$`, `\(` and `\[` are opened on purpose and may be long.
+ */
+export const INLINE_TEX_MAX_SPAN = { dollar: 1000, explicit: 20000 };
+
+type TexDelimiter = { open: string; close: string; displayMode: boolean; maxSpan: number };
 
 const INLINE_TEX_DELIMITERS: TexDelimiter[] = [
-  { open: '$$', close: '$$', displayMode: true },
-  { open: '\\(', close: '\\)', displayMode: false },
-  { open: '\\[', close: '\\]', displayMode: true },
-  { open: '$', close: '$', displayMode: false },
+  { open: '$$', close: '$$', displayMode: true, maxSpan: INLINE_TEX_MAX_SPAN.explicit },
+  { open: '\\(', close: '\\)', displayMode: false, maxSpan: INLINE_TEX_MAX_SPAN.explicit },
+  { open: '\\[', close: '\\]', displayMode: true, maxSpan: INLINE_TEX_MAX_SPAN.explicit },
+  { open: '$', close: '$', displayMode: false, maxSpan: INLINE_TEX_MAX_SPAN.dollar },
 ];
 
 /** Finds the closing delimiter of inline TeX. Dollars inside braces are part
  *  of `\text{…$…$…}` (math embedded in text mode), and escaped delimiters are
- *  literal, so neither can close the formula. */
-function findTexEnd(src: string, openLength: number, close: string): number | null {
+ *  literal, so neither can close the formula. The formula is at most `maxSpan`
+ *  characters long: a closing delimiter further away is not looked for. */
+export function findTexEnd(
+  src: string,
+  openLength: number,
+  close: string,
+  maxSpan = Infinity,
+): number | null {
   let braceDepth = 0;
-  for (let i = openLength; i < src.length; i++) {
+  const limit = Math.min(src.length, openLength + maxSpan + 1);
+  for (let i = openLength; i < limit; i++) {
     const char = src[i];
     if (char === '\\') {
       if (close !== '$' && braceDepth === 0 && src.startsWith(close, i)) return i;
@@ -162,15 +195,29 @@ function findTexEnd(src: string, openLength: number, close: string): number | nu
   return null;
 }
 
-function findInlineTexStart(src: string): number | undefined {
-  let best: number | undefined;
-  for (const { open } of INLINE_TEX_DELIMITERS) {
-    for (let index = src.indexOf(open); index >= 0; index = src.indexOf(open, index + open.length)) {
-      if (index > 0 && src[index - 1] === '\\') continue;
-      if (best === undefined || index < best) best = index;
-    }
+/** Where a delimiter can start: any `$` (which covers `$$` too), or a
+ *  backslash that opens `\(` or `\[`. One pattern, so a text with none of them
+ *  is scanned once rather than once per delimiter. */
+const TEX_OPENER = /\$|\\[([]/g;
+
+/** True when the character at `index` is preceded by an odd number of
+ *  backslashes: `\$` is a literal dollar, but in `\\$` the backslashes pair up
+ *  and the dollar is free. */
+function isEscaped(src: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && src[i] === '\\'; i--) backslashes++;
+  return backslashes % 2 === 1;
+}
+
+/** Index of the first inline-TeX opening delimiter that is not escaped. The
+ *  lexer asks this about the rest of the paragraph at every piece of text it
+ *  cuts, so it stops at the first hit instead of listing them all. */
+export function findInlineTexStart(src: string): number | undefined {
+  TEX_OPENER.lastIndex = 0;
+  for (let match = TEX_OPENER.exec(src); match; match = TEX_OPENER.exec(src)) {
+    if (!isEscaped(src, match.index)) return match.index;
   }
-  return best;
+  return undefined;
 }
 
 /** KaTeX lacks a few LaTeX environment wrappers that MathJax understands.
@@ -261,7 +308,7 @@ function multilineKatex(): MarkedExtension {
           const delimiter = INLINE_TEX_DELIMITERS.find(({ open }) => src.startsWith(open));
           if (!delimiter) return;
           if (delimiter.open === '$' && src[1] === '$') return;
-          const end = findTexEnd(src, delimiter.open.length, delimiter.close);
+          const end = findTexEnd(src, delimiter.open.length, delimiter.close, delimiter.maxSpan);
           if (end === null || end === delimiter.open.length) return;
           return {
             type: 'inlineKatexMultiline',
