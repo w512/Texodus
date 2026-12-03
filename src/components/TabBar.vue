@@ -65,8 +65,7 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue';
 import { useEditorStore, type Tab } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
-import { promptUnsavedChanges } from '../composables/useUnsavedPrompt';
-import { saveFile, showToast, updateWindowTitle } from '../services/fileService';
+import { confirmCloseTabs, showToast, updateWindowTitle } from '../services/fileService';
 import { basename } from '../utils/path';
 import { flushPendingSave } from '../composables/useAutoSave';
 import ContextMenu from './ContextMenu.vue';
@@ -88,24 +87,7 @@ function labelFor(tab: Tab): string {
 
 async function onClose(id: string, event: Event) {
   event.stopPropagation();
-
-  // Flush any pending auto-save before checking dirty state.
-  if (settingsStore.autoSave) await flushPendingSave();
-
-  const tab = editorStore.tabs.find((t) => t.id === id);
-  if (!tab) return;
-
-  if (tab.isDirty) {
-    // Activate the tab being closed so the unsaved prompt + Save acts on it.
-    editorStore.setActiveTab(id);
-    const choice = await promptUnsavedChanges();
-    if (choice === 'cancel') return;
-    if (choice === 'save') {
-      const saved = await saveFile(editorStore, tab.id);
-      if (!saved) return;
-    }
-  }
-
+  if (!(await confirmCloseTabs(editorStore, [id]))) return;
   editorStore.closeTab(id);
   await updateWindowTitle(editorStore);
 }
@@ -242,17 +224,8 @@ async function onContextCloseOthers() {
   const id = contextMenu.value.tabId;
   closeContextMenu();
 
-  // Prompt for unsaved changes on dirty tabs that will be closed.
-  const dirtyTabs = editorStore.tabs.filter((t) => t.id !== id && t.isDirty);
-  for (const tab of dirtyTabs) {
-    editorStore.setActiveTab(tab.id);
-    const choice = await promptUnsavedChanges();
-    if (choice === 'cancel') return;
-    if (choice === 'save') {
-      const saved = await saveFile(editorStore, tab.id);
-      if (!saved) return;
-    }
-  }
+  const others = editorStore.tabs.filter((t) => t.id !== id).map((t) => t.id);
+  if (!(await confirmCloseTabs(editorStore, others))) return;
 
   editorStore.closeOtherTabs(id);
   await updateWindowTitle(editorStore);
@@ -263,17 +236,9 @@ async function onContextCloseRight() {
   closeContextMenu();
 
   const idx = editorStore.tabs.findIndex((t) => t.id === id);
-  const rightTabs = editorStore.tabs.slice(idx + 1);
-  for (const tab of rightTabs) {
-    if (!tab.isDirty) continue;
-    editorStore.setActiveTab(tab.id);
-    const choice = await promptUnsavedChanges();
-    if (choice === 'cancel') return;
-    if (choice === 'save') {
-      const saved = await saveFile(editorStore, tab.id);
-      if (!saved) return;
-    }
-  }
+  if (idx < 0) return;
+  const right = editorStore.tabs.slice(idx + 1).map((t) => t.id);
+  if (!(await confirmCloseTabs(editorStore, right))) return;
 
   editorStore.closeTabsToTheRight(id);
   await updateWindowTitle(editorStore);

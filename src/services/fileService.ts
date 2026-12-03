@@ -2,7 +2,7 @@ import { readTextFile } from '@tauri-apps/plugin-fs';
 import { confirm, message } from '@tauri-apps/plugin-dialog';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
-import { useEditorStore } from '../stores/editor';
+import { useEditorStore, type Tab } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
 import { promptUnsavedChanges } from '../composables/useUnsavedPrompt';
 import { refreshWorkspaceTreeIfPathInside } from './workspaceService';
@@ -49,7 +49,57 @@ async function confirmCanProceed(store: EditorStore, id = store.activeTabId): Pr
   const choice = await promptUnsavedChanges();
   if (!store.tabs.includes(tab) || choice === 'cancel') return false;
   if (choice === 'save') return await saveFile(store, id);
-  return true; // discard
+  discardPendingEdits(tab);
+  return true;
+}
+
+/**
+ * "Don't Save": the tab's edits are being thrown away on purpose. A debounced
+ * auto-save still queued for its file would write them to disk anyway — the
+ * queued entry carries its own copy of the text and `doSave` runs even once
+ * the tab is gone — so it has to be dropped along with the edits.
+ */
+function discardPendingEdits(tab: Tab): void {
+  if (tab.filePath) cancelPendingSave(tab.filePath);
+}
+
+/**
+ * The unsaved-changes flow for closing several tabs at once — a tab's own ×,
+ * Close Other Tabs, Close Tabs to the Right. Resolves `true` when every listed
+ * tab may be closed; nothing is closed here, the caller does that after a
+ * `true`. Dirty tabs are asked about one by one, in the order given, and a
+ * single Cancel (or a failed save) stops the whole batch.
+ *
+ * Auto-save is flushed first, like every other way of leaving a document:
+ * edits from the last debounce window are simply saved (there is nothing to
+ * ask about), and no queued write survives to resurrect what the user is about
+ * to discard.
+ */
+export async function confirmCloseTabs(store: EditorStore, ids: readonly string[]): Promise<boolean> {
+  if (useSettingsStore().autoSave) await flushPendingSave();
+
+  for (const id of ids) {
+    const tab = store.tabs.find((candidate) => candidate.id === id);
+    if (!tab?.isDirty) continue;
+
+    // Show the document the question is about. Activating a dirty tab queues
+    // its auto-save again, so keep auto-save off the file while the prompt is
+    // open — otherwise it can write behind the dialog.
+    store.setActiveTab(id);
+    const choice = await (tab.filePath
+      ? withAutoSavePaused(tab.filePath, () => promptUnsavedChanges())
+      : promptUnsavedChanges());
+    if (choice === 'cancel') return false;
+    if (!store.tabs.includes(tab)) continue;
+
+    if (choice === 'save') {
+      if (!(await saveFile(store, id))) return false;
+    } else {
+      // Ending the pause above re-queues the save of a tab that is still dirty.
+      discardPendingEdits(tab);
+    }
+  }
+  return true;
 }
 
 /** True when the fs plugin rejected the path as outside the granted scope

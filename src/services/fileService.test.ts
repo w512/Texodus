@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { effectScope, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import { setMockInvoke } from '../mock-tauri';
+import { setMockFile, setMockInvoke } from '../mock-tauri';
 
 // Mock workspaceService (non-Tauri dep)
 vi.mock('./workspaceService', () => ({
@@ -19,6 +20,7 @@ import {
   loadFileFromPath,
   newFile,
   closeFile,
+  confirmCloseTabs,
   requestCloseDocument,
   requestNewDocument,
   requestOpenDocument,
@@ -27,6 +29,7 @@ import {
   requestOpenInNewWindow,
 } from './fileService';
 import { promptUnsavedChanges } from '../composables/useUnsavedPrompt';
+import { hasPendingSave, useAutoSave } from '../composables/useAutoSave';
 import { useEditorStore } from '../stores/editor';
 import { useSettingsStore } from '../stores/settings';
 
@@ -331,7 +334,8 @@ describe('saveFileAs', () => {
     const store = useEditorStore();
     store.updateContent('data');
     setMockInvoke('pick_save_path', () => '/tmp/fail.md');
-    mockedWriteTextFile.mockRejectedValue(new Error('Disk full'));
+    // Once: a persistent rejection outlives the test and fails every later write.
+    mockedWriteTextFile.mockRejectedValueOnce(new Error('Disk full'));
     const result = await saveFileAs(store);
     expect(result).toBe(false);
     expect(message).toHaveBeenCalled();
@@ -640,5 +644,171 @@ describe('requestOpenInNewWindow', () => {
     });
     await requestOpenInNewWindow('/tmp/a.md');
     expect(message).toHaveBeenCalled();
+  });
+});
+
+describe('closing tabs with auto-save on', () => {
+  type Choice = 'save' | 'discard' | 'cancel';
+  let scope: ReturnType<typeof effectScope>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // useAutoSave registers onUnmounted outside a component, and a failed
+    // auto-save logs — neither matters here.
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    scope = effectScope();
+  });
+
+  afterEach(() => {
+    scope.stop();
+    vi.useRealTimers();
+  });
+
+  /** Tab `a` is clean; tab `b` is active, edited, and has a debounced
+   *  auto-save queued. */
+  async function openTabsWithPendingEdit({ autoSave = true } = {}) {
+    useSettingsStore().setAutoSave(autoSave);
+    const store = useEditorStore();
+    store.loadFile('A', '/tmp/a.md');
+    const a = store.activeTabId;
+    const b = store.addTab({ content: 'B', filePath: '/tmp/b.md' });
+    scope.run(() => useAutoSave(store));
+    store.updateContent('B edited');
+    await nextTick();
+    return { store, a, b };
+  }
+
+  const writeCalls = () => vi.mocked(writeTextFile).mock.calls.map(([path, data]) => [String(path), data]);
+  const tabOf = (store: ReturnType<typeof useEditorStore>, id: string) => store.tabs.find((tab) => tab.id === id);
+
+  /** Same as above, but the flush that opens the close flow fails: the tab is
+   *  left dirty with no write queued — the state that reaches the prompt. Tab
+   *  `a` is the active one, as when "Close Other Tabs" is used from it, so the
+   *  flow has to switch to `b` to ask about it. */
+  async function openTabWhoseAutoSaveFails() {
+    const opened = await openTabsWithPendingEdit();
+    expect(hasPendingSave()).toBe(true);
+    vi.mocked(writeTextFile).mockRejectedValueOnce(new Error('disk full'));
+    opened.store.setActiveTab(opened.a);
+    await nextTick();
+    return opened;
+  }
+
+  it('saves edits from the last auto-save window instead of asking about them', async () => {
+    const { store, b } = await openTabsWithPendingEdit();
+
+    expect(await confirmCloseTabs(store, [b])).toBe(true);
+
+    expect(promptUnsavedChanges).not.toHaveBeenCalled();
+    expect(writeCalls()).toEqual([['/tmp/b.md', 'B edited']]);
+    expect(tabOf(store, b)?.isDirty).toBe(false);
+  });
+
+  it('does not write what the user chose not to save, once the tab is closed', async () => {
+    const { store, b } = await openTabWhoseAutoSaveFails();
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('discard');
+
+    expect(await confirmCloseTabs(store, [b])).toBe(true);
+    store.closeTab(b);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(promptUnsavedChanges).toHaveBeenCalledOnce();
+    expect(hasPendingSave()).toBe(false);
+    // The one write is the failed flush attempt; nothing was retried.
+    expect(vi.mocked(writeTextFile)).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps auto-save off the file while the question is on screen', async () => {
+    const { store, b } = await openTabWhoseAutoSaveFails();
+    let answer!: (choice: Choice) => void;
+    vi.mocked(promptUnsavedChanges).mockImplementationOnce(
+      () => new Promise<Choice>((resolve) => { answer = resolve; }),
+    );
+
+    const closing = confirmCloseTabs(store, [b]);
+    await vi.waitFor(() => expect(promptUnsavedChanges).toHaveBeenCalled());
+    // The user takes a while to decide — longer than the auto-save debounce.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(vi.mocked(writeTextFile)).toHaveBeenCalledTimes(1);
+    expect(tabOf(store, b)?.isDirty).toBe(true);
+
+    answer('discard');
+    expect(await closing).toBe(true);
+    store.closeTab(b);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(vi.mocked(writeTextFile)).toHaveBeenCalledTimes(1);
+  });
+
+  it('on Cancel keeps the tab and lets auto-save carry on', async () => {
+    const { store, b } = await openTabWhoseAutoSaveFails();
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('cancel');
+
+    expect(await confirmCloseTabs(store, [b])).toBe(false);
+
+    expect(tabOf(store, b)?.isDirty).toBe(true);
+    expect(hasPendingSave()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(writeCalls().at(-1)).toEqual(['/tmp/b.md', 'B edited']);
+    expect(tabOf(store, b)?.isDirty).toBe(false);
+  });
+
+  it('on Save writes the tab and lets the close go ahead', async () => {
+    const { store, b } = await openTabWhoseAutoSaveFails();
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('save');
+
+    expect(await confirmCloseTabs(store, [b])).toBe(true);
+
+    expect(writeCalls().at(-1)).toEqual(['/tmp/b.md', 'B edited']);
+    expect(tabOf(store, b)?.isDirty).toBe(false);
+    expect(hasPendingSave()).toBe(false);
+  });
+
+  it('asks tab by tab, showing each, and a single Cancel stops the batch', async () => {
+    useSettingsStore().setAutoSave(false);
+    const store = useEditorStore();
+    const first = store.addTab({ content: 'one', isDirty: true });
+    const second = store.addTab({ content: 'two', isDirty: true });
+    const third = store.addTab({ content: 'three', isDirty: true });
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('discard').mockResolvedValueOnce('cancel');
+
+    expect(await confirmCloseTabs(store, [first, second, third])).toBe(false);
+
+    expect(promptUnsavedChanges).toHaveBeenCalledTimes(2);
+    expect(store.activeTabId).toBe(second);
+    expect(store.tabs).toHaveLength(4); // nothing is closed by the check itself
+  });
+
+  it('skips clean tabs and tabs that no longer exist', async () => {
+    const store = useEditorStore();
+    const clean = store.addTab({ content: 'saved', filePath: '/tmp/clean.md' });
+
+    expect(await confirmCloseTabs(store, [clean, 'gone'])).toBe(true);
+    expect(promptUnsavedChanges).not.toHaveBeenCalled();
+  });
+
+  it('asks about a dirty tab without touching auto-save when it is off', async () => {
+    const { store, b } = await openTabsWithPendingEdit({ autoSave: false });
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('discard');
+
+    expect(await confirmCloseTabs(store, [b])).toBe(true);
+
+    expect(promptUnsavedChanges).toHaveBeenCalledOnce();
+    expect(vi.mocked(writeTextFile)).not.toHaveBeenCalled();
+  });
+
+  // Same rule on the single-document paths (open / new / close in one window):
+  // a queued save would otherwise write the discarded text into the old file
+  // after the tab already shows something else.
+  it('does not let a queued save resurrect a document discarded to open another', async () => {
+    const { store } = await openTabsWithPendingEdit();
+    store.setActiveTab(store.tabs[1].id);
+    setMockFile('/tmp/other.md', 'other');
+    vi.mocked(promptUnsavedChanges).mockResolvedValueOnce('discard');
+
+    await loadFileFromPath(store, '/tmp/other.md');
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(store.filePath).toBe('/tmp/other.md');
+    expect(vi.mocked(writeTextFile)).not.toHaveBeenCalled();
   });
 });
