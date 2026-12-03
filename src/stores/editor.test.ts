@@ -107,6 +107,19 @@ describe('editor store', () => {
       expect(store.tabs[0].id).toBe(b);
       expect(store.activeTabId).toBe(b);
     });
+
+    // The store promises at least one tab. An id that is no longer there — a
+    // tab closed while the prompts ahead of "Close Other Tabs" were open —
+    // used to leave none, and `activeTab` with it.
+    it('changes nothing for an id that is not a tab', () => {
+      const store = useEditorStore();
+      const a = store.activeTabId;
+      const b = store.addTab({ content: 'b' });
+      store.closeOtherTabs('gone');
+      expect(store.tabs.map((t) => t.id)).toEqual([a, b]);
+      expect(store.activeTabId).toBe(b);
+      expect(store.activeTab.content).toBe('b');
+    });
   });
 
   describe('closeTabsToTheRight', () => {
@@ -119,6 +132,14 @@ describe('editor store', () => {
       store.closeTabsToTheRight(b);
       expect(store.tabs.map((t) => t.id)).toEqual([a, b]);
       expect(store.activeTabId).toBe(b);
+    });
+
+    it('changes nothing for an id that is not a tab', () => {
+      const store = useEditorStore();
+      const a = store.activeTabId;
+      const b = store.addTab();
+      store.closeTabsToTheRight('gone');
+      expect(store.tabs.map((t) => t.id)).toEqual([a, b]);
     });
 
     it('does nothing when the tab is already last', () => {

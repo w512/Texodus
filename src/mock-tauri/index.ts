@@ -75,6 +75,9 @@ export function mockInvokeCount(): number {
 export function resetMockTauri(): void {
   fs.clear();
   invokeHandlers.clear();
+  mockMenuResources.clear();
+  mockMenuLog.length = 0;
+  appMenuInstalled = false;
 }
 
 // ── Tauri environment detection ──────────────────────────────────────────────────
@@ -244,23 +247,58 @@ const mockEvent = {
   listen: async (_event: string, _cb: (e: { payload: unknown }) => void): Promise<UnlistenFn> => () => {},
 };
 
+// Native menu objects live in a Rust-side resource table until they are
+// `close()`d — the real API has no finalizer, so anything a caller drops
+// without closing stays there for the life of the window. The mock keeps the
+// same books, so a test can see a leak: `mockMenuResources` holds the ids that
+// are still open, `mockMenuLog` the order things happened in.
+export const mockMenuResources = new Set<number>();
+export const mockMenuLog: string[] = [];
+let nextMenuRid = 1;
+let appMenuInstalled = false;
+
+function menuResource<T extends object>(kind: string, extra: T): T & { rid: number; close: () => Promise<void> } {
+  const rid = nextMenuRid++;
+  mockMenuResources.add(rid);
+  return {
+    rid,
+    ...extra,
+    close: async () => {
+      mockMenuLog.push(`close:${kind}:${rid}`);
+      mockMenuResources.delete(rid);
+    },
+  };
+}
+
+/** Like the real `setAs…Menu`: hands back the menu it replaced as a *new* resource. */
+function installMenu(rid: number) {
+  mockMenuLog.push(`install:${rid}`);
+  const hadPrevious = appMenuInstalled;
+  appMenuInstalled = true;
+  return hadPrevious ? menuResource('Menu', {}) : null;
+}
+
 const mockMenu = {
   Menu: {
-    new: async (_opts: unknown) => ({
-      setAsAppMenu: async () => {},
-      setAsWindowMenu: async () => {},
-    }),
+    new: async (_opts: unknown) => {
+      const menu: { rid: number } & Record<string, unknown> = menuResource('Menu', {
+        setAsAppMenu: async () => installMenu(menu.rid),
+        setAsWindowMenu: async () => installMenu(menu.rid),
+      });
+      return menu;
+    },
   },
   Submenu: {
-    new: async (_opts: unknown) => ({}),
+    new: async (_opts: unknown) => menuResource('Submenu', {}),
   },
   MenuItem: {
-    new: async (_opts: unknown) => ({}),
+    new: async (_opts: unknown) => menuResource('MenuItem', {}),
   },
   PredefinedMenuItem: {
-    new: async (_opts: unknown) => ({}),
+    new: async (_opts: unknown) => menuResource('PredefinedMenuItem', {}),
   },
 };
+
 
 const mockShell = {
   open: async (_target: string): Promise<void> => {},

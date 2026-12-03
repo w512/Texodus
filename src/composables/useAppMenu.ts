@@ -17,7 +17,6 @@ import { useSettingsStore } from '../stores/settings';
 import { invoke } from '@tauri-apps/api/core';
 import { basename } from '../utils/path';
 import { isMac } from '../utils/platform';
-import { pruneMissingRecentFiles } from '../services/recentFilesService';
 
 type EditorStore = ReturnType<typeof useEditorStore>;
 type SettingsStore = ReturnType<typeof useSettingsStore>;
@@ -26,14 +25,42 @@ type SettingsStore = ReturnType<typeof useSettingsStore>;
 // (About / Hide / Quit) first; Windows/Linux render the menu in the window's
 // own bar and have no such submenu.
 
-// Cached Menu + the input snapshot it was built from. Building costs dozens
-// of IPC round-trips (one per MenuItem.new), while App.vue re-installs the
-// menu on every window focus so this window's callbacks own the global menu
-// again after another window replaced it — re-applying the cached instance is
-// a single call. Holding the reference also prevents the menu's JS callbacks
-// from being garbage collected by V8, which breaks menu actions on Windows.
-let cachedMenu: Menu | null = null;
-let cachedMenuKey = '';
+// Anything the menu plugin keeps in its Rust-side resource table. The API has
+// no finalizer: an item, submenu or menu stays there — alive, with its action
+// closure on the JS side — until it is `close()`d, however long ago the JS
+// object was forgotten. A menu is ~40 of them, and one is built per change of
+// the recent files, so every one of them has to be accounted for.
+interface NativeResource {
+  close(): Promise<void>;
+}
+
+// The menu in use, the key it was built for, and every native resource behind
+// it. Building costs dozens of IPC round-trips (one per MenuItem.new), while
+// App.vue re-installs the menu on every window focus so this window's
+// callbacks own the global menu again after another window replaced it —
+// re-applying the cached instance is a single call. Holding the reference also
+// prevents the menu's JS callbacks from being garbage collected by V8, which
+// breaks menu actions on Windows.
+let current: { key: string; menu: Menu; owned: NativeResource[] } | null = null;
+
+// Resources of menus a newer one has replaced. They are released only once the
+// replacement is installed, never before: until then the old menu may still be
+// the one the OS is showing, and closing it would take its actions with it.
+let retired: NativeResource[] = [];
+
+// Calls to setupAppMenu run one after another. Focus changes and settings
+// syncs fire it from several places at once; two overlapping builds would each
+// install a menu, and whichever finished last would win with the other's
+// resources forgotten.
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Forgets the cached menu so the next call builds from scratch. For tests,
+ *  which share this module between cases. */
+export function resetAppMenuForTests(): void {
+  current = null;
+  retired = [];
+  queue = Promise.resolve();
+}
 
 // Tauri dispatches menu events through one app-global HashMap keyed by the
 // item id *string* (MenuChannels in tauri's menu plugin) — registered at item
@@ -65,30 +92,91 @@ export function menuInputsKey(store: EditorStore, settingsStore: SettingsStore):
  * Edit submenu — otherwise the editor textarea would lose native clipboard /
  * undo shortcuts. File accelerators live here (not in KeyboardShortcuts.vue) so
  * they have a single owner and don't double-fire.
+ *
+ * Calls are queued, and every native resource a replaced menu held is closed
+ * once its successor is in place (see `NativeResource`).
  */
-export async function setupAppMenu(store: EditorStore): Promise<void> {
+export function setupAppMenu(store: EditorStore): Promise<void> {
+  const run = queue.then(() => installAppMenu(store));
+  queue = run.catch(() => {}); // a failed call must not wedge the ones behind it
+  return run;
+}
+
+async function installAppMenu(store: EditorStore): Promise<void> {
   const settingsStore = useSettingsStore();
-  await pruneMissingRecentFiles(settingsStore);
   const key = menuInputsKey(store, settingsStore);
-  if (!cachedMenu || key !== cachedMenuKey) {
-    cachedMenu = await buildAppMenu(store, settingsStore);
-    cachedMenuKey = key;
+  if (!current || key !== current.key) {
+    const built = await buildAppMenu(store, settingsStore);
+    if (current) retired.push(...current.owned);
+    current = { key, ...built };
   }
 
-  if (isMac) {
-    await cachedMenu.setAsAppMenu();
-  } else {
-    try {
-      await cachedMenu.setAsWindowMenu(getCurrentWindow());
-    } catch {
-      // Fallback if setAsWindowMenu fails
-      await cachedMenu.setAsAppMenu();
-    }
+  // Both setAs…Menu calls hand back the menu they replaced as a *new* resource
+  // that nothing else owns — one more per call, so one per window focus, each
+  // keeping a whole old menu alive.
+  const replaced = await applyMenu(current.menu);
+  const done = [replaced, ...retired];
+  retired = [];
+  await release(done);
+}
+
+async function applyMenu(menu: Menu): Promise<Menu | null> {
+  if (isMac) return menu.setAsAppMenu();
+  try {
+    return await menu.setAsWindowMenu(getCurrentWindow());
+  } catch {
+    // Fallback if setAsWindowMenu fails
+    return menu.setAsAppMenu();
   }
 }
 
-async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): Promise<Menu> {
-  const quitItem = await MenuItem.new({
+async function release(resources: readonly (NativeResource | null | undefined)[]): Promise<void> {
+  await Promise.allSettled(resources.map((resource) => resource?.close()));
+}
+
+/** The menu constructors, each remembering what it made. */
+interface MenuFactories {
+  item: (options: Parameters<typeof MenuItem.new>[0]) => Promise<MenuItem>;
+  predefined: (options: Parameters<typeof PredefinedMenuItem.new>[0]) => Promise<PredefinedMenuItem>;
+  submenu: (options: Parameters<typeof Submenu.new>[0]) => Promise<Submenu>;
+  menu: (options: Parameters<typeof Menu.new>[0]) => Promise<Menu>;
+}
+
+function trackingFactories(owned: NativeResource[]): MenuFactories {
+  const own = <T extends NativeResource>(resource: T): T => {
+    owned.push(resource);
+    return resource;
+  };
+  return {
+    item: async (options) => own(await MenuItem.new(options)),
+    predefined: async (options) => own(await PredefinedMenuItem.new(options)),
+    submenu: async (options) => own(await Submenu.new(options)),
+    menu: async (options) => own(await Menu.new(options)),
+  };
+}
+
+/** A new menu and every native resource it is made of. A build that fails
+ *  part-way releases what it had already created. */
+async function buildAppMenu(
+  store: EditorStore,
+  settingsStore: SettingsStore,
+): Promise<{ menu: Menu; owned: NativeResource[] }> {
+  const owned: NativeResource[] = [];
+  try {
+    const menu = await assembleAppMenu(store, settingsStore, trackingFactories(owned));
+    return { menu, owned };
+  } catch (error) {
+    await release(owned);
+    throw error;
+  }
+}
+
+async function assembleAppMenu(
+  store: EditorStore,
+  settingsStore: SettingsStore,
+  make: MenuFactories,
+): Promise<Menu> {
+  const quitItem = await make.item({
     id: mid('app-quit'),
     text: isMac ? 'Quit Texodus' : 'Exit',
     accelerator: 'CmdOrCtrl+Q',
@@ -100,7 +188,7 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
 
   const recentMenuItems: (MenuItem | PredefinedMenuItem)[] = [];
   if (settingsStore.recentFiles.length === 0) {
-    recentMenuItems.push(await MenuItem.new({
+    recentMenuItems.push(await make.item({
       id: mid('recent-empty'),
       text: 'No Recent Files',
       enabled: false,
@@ -113,21 +201,21 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
       const label = parts.length >= 2
         ? `${basename(filePath)}  —  ${parts[parts.length - 2]}`
         : basename(filePath);
-      recentMenuItems.push(await MenuItem.new({
+      recentMenuItems.push(await make.item({
         id: mid(`recent-${i}`),
         text: label,
         action: () => { void requestOpenFromPath(store, filePath); },
       }));
     }
-    recentMenuItems.push(await PredefinedMenuItem.new({ item: 'Separator' }));
-    recentMenuItems.push(await MenuItem.new({
+    recentMenuItems.push(await make.predefined({ item: 'Separator' }));
+    recentMenuItems.push(await make.item({
       id: mid('recent-clear'),
       text: 'Clear Recent Files',
       action: () => { settingsStore.clearRecentFiles(); },
     }));
   }
 
-  const openRecentSubmenu = await Submenu.new({
+  const openRecentSubmenu = await make.submenu({
     text: 'Open Recent',
     items: recentMenuItems,
   });
@@ -137,7 +225,7 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
   const fileItems: (MenuItem | PredefinedMenuItem | Submenu)[] = [];
 
   if (inTabsMode) {
-    fileItems.push(await MenuItem.new({
+    fileItems.push(await make.item({
       id: mid('file-new-tab'),
       text: 'New Tab',
       accelerator: 'CmdOrCtrl+T',
@@ -146,7 +234,7 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
   }
 
   fileItems.push(
-    await MenuItem.new({
+    await make.item({
       id: mid('file-new'),
       text: 'New Window',
       accelerator: 'CmdOrCtrl+N',
@@ -155,26 +243,26 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
         catch (e) { await showError('Failed to open new window', e); }
       },
     }),
-    await MenuItem.new({
+    await make.item({
       id: mid('file-open'),
       text: 'Open…',
       accelerator: 'CmdOrCtrl+O',
       action: () => { void requestOpenDocument(store); },
     }),
-    await MenuItem.new({
+    await make.item({
       id: mid('file-open-folder'),
       text: 'Open Folder…',
       accelerator: 'CmdOrCtrl+Shift+O',
       action: () => { void openWorkspaceFolder(); },
     }),
     openRecentSubmenu,
-    await MenuItem.new({
+    await make.item({
       id: mid('file-quick-open'),
       text: 'Quick Open…',
       accelerator: 'CmdOrCtrl+P',
       action: () => { openQuickOpen(); },
     }),
-    await MenuItem.new({
+    await make.item({
       id: mid('file-close'),
       text: inTabsMode && store.tabCount > 1 ? 'Close Tab' : 'Close',
       accelerator: 'CmdOrCtrl+W',
@@ -184,14 +272,14 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
 
   if (inTabsMode) {
     fileItems.push(
-      await PredefinedMenuItem.new({ item: 'Separator' }),
-      await MenuItem.new({
+      await make.predefined({ item: 'Separator' }),
+      await make.item({
         id: mid('file-next-tab'),
         text: 'Next Tab',
         accelerator: 'CmdOrCtrl+Alt+Right',
         action: () => { store.activateNextTab(); },
       }),
-      await MenuItem.new({
+      await make.item({
         id: mid('file-prev-tab'),
         text: 'Previous Tab',
         accelerator: 'CmdOrCtrl+Alt+Left',
@@ -201,33 +289,33 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
   }
 
   fileItems.push(
-    await PredefinedMenuItem.new({ item: 'Separator' }),
-    await MenuItem.new({
+    await make.predefined({ item: 'Separator' }),
+    await make.item({
       id: mid('file-export-pdf'),
       text: 'Export as PDF…',
       accelerator: 'CmdOrCtrl+Shift+P',
       action: async () => { await exportPdf(store.content, store.filePath); },
     }),
-    await MenuItem.new({
+    await make.item({
       id: mid('file-export-html'),
       text: 'Export as HTML…',
       accelerator: 'CmdOrCtrl+Shift+H',
       action: async () => { await exportHtml(store.content, store.filePath); },
     }),
-    await MenuItem.new({
+    await make.item({
       id: mid('file-export-txt'),
       text: 'Export as TXT…',
       accelerator: 'CmdOrCtrl+Shift+X',
       action: async () => { await exportTxt(store.content, store.filePath); },
     }),
-    await PredefinedMenuItem.new({ item: 'Separator' }),
-    await MenuItem.new({
+    await make.predefined({ item: 'Separator' }),
+    await make.item({
       id: mid('file-save'),
       text: 'Save',
       accelerator: 'CmdOrCtrl+S',
       action: () => { void saveFile(store); },
     }),
-    await MenuItem.new({
+    await make.item({
       id: mid('file-save-as'),
       text: 'Save As…',
       accelerator: 'CmdOrCtrl+Shift+S',
@@ -236,55 +324,55 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
   );
 
   if (!isMac) {
-    fileItems.push(await PredefinedMenuItem.new({ item: 'Separator' }));
+    fileItems.push(await make.predefined({ item: 'Separator' }));
     fileItems.push(quitItem);
   }
 
-  const fileSubmenu = await Submenu.new({ text: 'File', items: fileItems });
+  const fileSubmenu = await make.submenu({ text: 'File', items: fileItems });
 
-  const editSubmenu = await Submenu.new({
+  const editSubmenu = await make.submenu({
     text: 'Edit',
     items: [
-      await PredefinedMenuItem.new({ item: 'Undo' }),
-      await PredefinedMenuItem.new({ item: 'Redo' }),
-      await PredefinedMenuItem.new({ item: 'Separator' }),
-      await PredefinedMenuItem.new({ item: 'Cut' }),
-      await PredefinedMenuItem.new({ item: 'Copy' }),
-      await PredefinedMenuItem.new({ item: 'Paste' }),
-      await PredefinedMenuItem.new({ item: 'SelectAll' }),
+      await make.predefined({ item: 'Undo' }),
+      await make.predefined({ item: 'Redo' }),
+      await make.predefined({ item: 'Separator' }),
+      await make.predefined({ item: 'Cut' }),
+      await make.predefined({ item: 'Copy' }),
+      await make.predefined({ item: 'Paste' }),
+      await make.predefined({ item: 'SelectAll' }),
     ],
   });
 
-  const viewSubmenu = await Submenu.new({
+  const viewSubmenu = await make.submenu({
     text: 'View',
     items: [
-      await MenuItem.new({
+      await make.item({
         id: mid('view-toggle-sidebar'),
         text: 'Toggle Sidebar',
         accelerator: 'CmdOrCtrl+Alt+B',
         action: () => { settingsStore.toggleSidebar(); },
       }),
-      await PredefinedMenuItem.new({ item: 'Separator' }),
-      await MenuItem.new({
+      await make.predefined({ item: 'Separator' }),
+      await make.item({
         id: mid('view-split'),
         text: 'Split View',
         accelerator: 'CmdOrCtrl+Alt+S',
         action: () => { settingsStore.setLayoutMode('split'); },
       }),
-      await MenuItem.new({
+      await make.item({
         id: mid('view-focus-editor'),
         text: 'Focus Editor',
         accelerator: 'CmdOrCtrl+Alt+E',
         action: () => { settingsStore.setLayoutMode('focus'); },
       }),
-      await MenuItem.new({
+      await make.item({
         id: mid('view-focus-preview'),
         text: 'Focus Preview',
         accelerator: 'CmdOrCtrl+Alt+P',
         action: () => { settingsStore.setLayoutMode('preview'); },
       }),
-      await PredefinedMenuItem.new({ item: 'Separator' }),
-      await MenuItem.new({
+      await make.predefined({ item: 'Separator' }),
+      await make.item({
         id: mid('view-toggle-full-width'),
         text: 'Toggle Full-Width Text',
         accelerator: 'CmdOrCtrl+Alt+W',
@@ -293,10 +381,10 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
     ],
   });
 
-  const helpSubmenu = await Submenu.new({
+  const helpSubmenu = await make.submenu({
     text: 'Help',
     items: [
-      await MenuItem.new({
+      await make.item({
         id: mid('help-about'),
         text: isMac ? 'About Texodus' : 'About',
         action: () => { settingsStore.setAboutVisible(true); },
@@ -306,21 +394,21 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
   const submenus: Submenu[] = [];
 
   if (isMac) {
-    submenus.push(await Submenu.new({
+    submenus.push(await make.submenu({
       text: 'Texodus',
       items: [
-        await MenuItem.new({
+        await make.item({
           id: mid('app-about'),
           text: 'About Texodus',
           action: () => { settingsStore.setAboutVisible(true); },
         }),
-        await PredefinedMenuItem.new({ item: 'Separator' }),
-        await PredefinedMenuItem.new({ item: 'Services' }),
-        await PredefinedMenuItem.new({ item: 'Separator' }),
-        await PredefinedMenuItem.new({ item: 'Hide' }),
-        await PredefinedMenuItem.new({ item: 'HideOthers' }),
-        await PredefinedMenuItem.new({ item: 'ShowAll' }),
-        await PredefinedMenuItem.new({ item: 'Separator' }),
+        await make.predefined({ item: 'Separator' }),
+        await make.predefined({ item: 'Services' }),
+        await make.predefined({ item: 'Separator' }),
+        await make.predefined({ item: 'Hide' }),
+        await make.predefined({ item: 'HideOthers' }),
+        await make.predefined({ item: 'ShowAll' }),
+        await make.predefined({ item: 'Separator' }),
         quitItem,
       ],
     }));
@@ -328,5 +416,5 @@ async function buildAppMenu(store: EditorStore, settingsStore: SettingsStore): P
 
   submenus.push(fileSubmenu, editSubmenu, viewSubmenu, helpSubmenu);
 
-  return await Menu.new({ items: submenus });
+  return await make.menu({ items: submenus });
 }

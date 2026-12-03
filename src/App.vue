@@ -89,6 +89,7 @@ import { copyFile } from '@tauri-apps/plugin-fs';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { updateDocumentTitleFromContent } from './services/documentTitleService';
+import { pruneMissingRecentFiles } from './services/recentFilesService';
 
 const settingsStore = useSettingsStore();
 const editorStore = useEditorStore();
@@ -204,6 +205,15 @@ onMounted(async () => {
     unlistenClose = await installWindowCloseHandler(editorStore);
   } catch (e) {
     console.warn('onCloseRequested not available:', e);
+  }
+  // Drop recent files that are gone, once, before the first menu is built from
+  // the list. Not on every menu setup: that runs on each window focus, and
+  // statting every entry then is N IPC calls to learn nothing new — a file that
+  // disappears mid-session is removed when opening it fails.
+  try {
+    await pruneMissingRecentFiles(settingsStore);
+  } catch (e) {
+    console.warn('Recent files cleanup failed:', e);
   }
   try {
     await setupAppMenu(editorStore);

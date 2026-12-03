@@ -145,11 +145,13 @@ let latestRefresh = 0;
  * come back.
  *
  * `silent` swallows the error instead of surfacing it in the sidebar (startup
- * restore of a folder that may be gone). `background` additionally skips the
- * `isLoading` flag: a refresh triggered by the fs watcher must not blank the
- * tree behind "Loading files…" (`Sidebar.vue`) or disable the header buttons,
- * and must not clear the flag out from under a concurrent user-initiated
- * refresh.
+ * restore of a folder that may be gone). `background` is a refresh nobody asked
+ * for — the fs watcher's — and is silent too: the sidebar shows `error`
+ * *instead of* the tree, so a folder renamed outside the app would otherwise
+ * swap the whole tree for a red message. It also skips the `isLoading` flag: it
+ * must not blank the tree behind "Loading files…" (`Sidebar.vue`) or disable
+ * the header buttons, and must not clear the flag out from under a concurrent
+ * user-initiated refresh.
  */
 export async function refreshWorkspaceTree(
   rootPath?: string,
@@ -161,6 +163,7 @@ export async function refreshWorkspaceTree(
 
   const ticket = ++latestRefresh;
   const showLoading = !options.background;
+  const silent = options.silent || options.background;
   if (showLoading) workspaceStore.setLoading(true);
   workspaceStore.setError(null);
   try {
@@ -180,10 +183,10 @@ export async function refreshWorkspaceTree(
     if (ticket !== latestRefresh) return true;
 
     workspaceStore.setWorkspace(path, tree);
-    if (error && !options.silent) workspaceStore.setError(error);
+    if (error && !silent) workspaceStore.setError(error);
     return true;
   } catch (e) {
-    if (!options.silent) {
+    if (!silent) {
       workspaceStore.setError(e instanceof Error ? e.message : String(e));
     }
     return false;

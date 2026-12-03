@@ -431,7 +431,7 @@ describe('refreshing a workspace that is already open', () => {
       return tree[path as string] ?? [];
     });
 
-    await refreshWorkspaceTree('/root', { background: true });
+    await refreshWorkspaceTree('/root');
 
     const find = (name: string) => store.tree.find((node) => node.name === name);
     expect(find('notes')?.children?.map((node) => node.name)).toEqual(['d.md']);
@@ -446,9 +446,50 @@ describe('refreshing a workspace that is already open', () => {
       return tree[path as string] ?? [];
     });
 
-    await refreshWorkspaceTree('/root', { background: true, silent: true });
+    await refreshWorkspaceTree('/root', { silent: true });
 
     expect(store.error).toBeNull();
+  });
+
+  // The sidebar shows `error` *instead of* the tree. A refresh nobody asked for
+  // — the fs watcher's — must not be able to do that: renaming the folder
+  // outside the app used to swap the whole tree for a red message until the
+  // user pressed refresh themselves.
+  describe('a background refresh that fails', () => {
+    it('leaves the tree on screen and raises no error when the root cannot be read', async () => {
+      const store = await openWorkspace();
+      const before = store.tree;
+      mockedReadDir.mockRejectedValue(new Error('No such file or directory'));
+
+      const ok = await refreshWorkspaceTree('/root', { background: true });
+
+      expect(ok).toBe(false);
+      expect(store.error).toBeNull();
+      expect(store.tree).toBe(before);
+    });
+
+    it('raises no error when only a folder cannot be read, and still updates the rest', async () => {
+      const store = await openWorkspace();
+      mockedReadDir.mockImplementation(async (path) => {
+        if (path === '/root/docs') throw new Error('Permission denied');
+        if (path === '/root') return [...tree['/root'], entry('fresh.md', false)];
+        return tree[path as string] ?? [];
+      });
+
+      await refreshWorkspaceTree('/root', { background: true });
+
+      expect(store.error).toBeNull();
+      expect(store.tree.map((node) => node.name)).toContain('fresh.md');
+    });
+
+    it('is still reported when the user asked for the refresh', async () => {
+      const store = await openWorkspace();
+      mockedReadDir.mockRejectedValue(new Error('No such file or directory'));
+
+      await refreshWorkspaceTree('/root');
+
+      expect(store.error).toBe('No such file or directory');
+    });
   });
 
   it('opens a different workspace with its remembered folders already read', async () => {

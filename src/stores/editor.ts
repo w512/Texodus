@@ -213,6 +213,8 @@ export const useEditorStore = defineStore('editor', {
     },
     /** Removes every tab except the one with `id`. */
     closeOtherTabs(id: string) {
+      // Nothing to keep means nothing to close: the store always holds a tab.
+      if (!this.tabs.some((t) => t.id === id)) return;
       this.tabs = this.tabs.filter((t) => t.id === id);
       this.activeTabId = id;
     },
