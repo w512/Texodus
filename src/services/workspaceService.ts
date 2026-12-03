@@ -1,6 +1,6 @@
 import { open } from '@tauri-apps/plugin-dialog';
 import { readDir } from '@tauri-apps/plugin-fs';
-import { type FileTreeNode, useWorkspaceStore } from '../stores/workspace';
+import { type FileTreeNode, restoredWorkspaceUi, useWorkspaceStore } from '../stores/workspace';
 import { useSettingsStore } from '../stores/settings';
 import { findNode } from '../utils/workspaceTree';
 import { dirname, normalizePath, resolveLocalPath } from '../utils/path';
@@ -88,34 +88,68 @@ export async function loadWorkspaceDirectoryChildren(directoryPath: string): Pro
   }
 }
 
-async function reloadExpandedDirectories(rootPath: string): Promise<void> {
-  const workspaceStore = useWorkspaceStore();
-  const normalizedRoot = normalizePath(rootPath);
-  const expanded = workspaceStore.expandedPaths
-    .filter((path) => {
-      const normalized = normalizePath(path);
-      return normalized !== normalizedRoot && isPathInsideWorkspace(path, rootPath);
-    })
-    .sort((a, b) => pathDepth(a) - pathDepth(b));
+/**
+ * Reads the root and every expanded directory into one finished tree, without
+ * touching the store.
+ *
+ * Directories are read in waves, each wave in parallel: a directory can only
+ * be found once its parent has been read, so the first wave is the expanded
+ * folders at the root, the next the ones inside them, and so on. A folder in
+ * `expandedPaths` that the fresh listing no longer reaches (deleted, moved,
+ * inside a collapsed parent) is never read.
+ *
+ * `expandedPaths` is asked again for every wave, so a folder the user opens
+ * while the earlier ones are still loading is picked up too — the caller
+ * commits right after this resolves, with nothing in between that could miss
+ * it. A directory that fails to read stays unloaded; the last error is
+ * returned and the rest of the tree is unaffected.
+ */
+async function loadTreeWithExpandedDirectories(
+  rootPath: string,
+  expandedPaths: () => readonly string[],
+): Promise<{ tree: FileTreeNode[]; error: string | null }> {
+  const tree = await loadWorkspaceTree(rootPath);
+  const attempted = new Set<string>();
+  let error: string | null = null;
 
-  for (const path of expanded) {
-    await loadWorkspaceDirectoryChildren(path);
+  for (;;) {
+    const wave = expandedPaths()
+      .filter((path) => !attempted.has(path))
+      .map((path) => findNode(tree, path))
+      .filter((node): node is FileTreeNode => node?.kind === 'directory' && node.children === undefined);
+    if (wave.length === 0) return { tree, error };
+
+    for (const node of wave) attempted.add(node.path);
+    await Promise.all(wave.map(async (node) => {
+      try {
+        node.children = await readDirectoryNodes(node.path);
+      } catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+      }
+    }));
   }
 }
 
-function pathDepth(path: string): number {
-  return normalizePath(path).split('/').filter(Boolean).length;
-}
+// Refreshes are not serialised: a file operation, the fs watcher and the
+// refresh button can each start one while another is still reading. Only the
+// newest may commit, or a slow older read would overwrite a newer result.
+let latestRefresh = 0;
 
 /**
  * Re-reads the workspace root plus every expanded directory.
+ *
+ * The new tree is built completely before it reaches the store, and replaces
+ * the old one in a single step. Committing the root first and filling the
+ * expanded folders in afterwards leaves the tree collapsed for as long as those
+ * reads take: the sidebar shrinks, its scroll position is clamped and does not
+ * come back.
  *
  * `silent` swallows the error instead of surfacing it in the sidebar (startup
  * restore of a folder that may be gone). `background` additionally skips the
  * `isLoading` flag: a refresh triggered by the fs watcher must not blank the
  * tree behind "Loading files…" (`Sidebar.vue`) or disable the header buttons,
  * and must not clear the flag out from under a concurrent user-initiated
- * refresh. The tree is swapped in place once the read completes.
+ * refresh.
  */
 export async function refreshWorkspaceTree(
   rootPath?: string,
@@ -125,6 +159,7 @@ export async function refreshWorkspaceTree(
   const path = rootPath ?? workspaceStore.rootPath;
   if (!path) return false;
 
+  const ticket = ++latestRefresh;
   const showLoading = !options.background;
   if (showLoading) workspaceStore.setLoading(true);
   workspaceStore.setError(null);
@@ -132,9 +167,20 @@ export async function refreshWorkspaceTree(
     // fs + asset scope for the workspace tree come from the folder-pick
     // dialog (recursive grant) and persist across restarts via
     // tauri-plugin-persisted-scope — no explicit grant needed here.
-    const tree = await loadWorkspaceTree(path);
+    //
+    // Refreshing the open workspace keeps its folders as the user has them;
+    // a different one opens the way it was left last time.
+    const sameWorkspace = workspaceStore.rootPath === path;
+    const restoredPaths = sameWorkspace ? [] : restoredWorkspaceUi(path).expandedPaths;
+    const { tree, error } = await loadTreeWithExpandedDirectories(
+      path,
+      () => (sameWorkspace ? workspaceStore.expandedPaths : restoredPaths),
+    );
+    // A newer refresh started while this one was reading; its result stands.
+    if (ticket !== latestRefresh) return true;
+
     workspaceStore.setWorkspace(path, tree);
-    await reloadExpandedDirectories(path);
+    if (error && !options.silent) workspaceStore.setError(error);
     return true;
   } catch (e) {
     if (!options.silent) {

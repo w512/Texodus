@@ -50,6 +50,15 @@ function loadWorkspaceUi(rootPath: string): Omit<PersistedWorkspaceUi, 'rootPath
   }
 }
 
+/**
+ * How a workspace root first appears: the folders and selection persisted from
+ * its last session, or just the root open. Shared by `setWorkspace` and by the
+ * refresh, which needs to know which folders to read *before* it commits.
+ */
+export function restoredWorkspaceUi(rootPath: string): Omit<PersistedWorkspaceUi, 'rootPath'> {
+  return loadWorkspaceUi(rootPath) ?? { expandedPaths: [rootPath], selectedPath: null };
+}
+
 function persistWorkspaceUi(state: WorkspaceState): void {
   if (typeof localStorage === 'undefined' || !state.rootPath) return;
   const selectedPath = state.selectedPath && isSameOrInside(state.selectedPath, state.rootPath)
@@ -86,9 +95,9 @@ export const useWorkspaceStore = defineStore('workspace', {
 
       if (!isSameWorkspace) {
         this.documentTitles = {};
-        const restored = loadWorkspaceUi(rootPath);
-        this.expandedPaths = restored?.expandedPaths ?? [rootPath];
-        this.selectedPath = restored?.selectedPath ?? null;
+        const restored = restoredWorkspaceUi(rootPath);
+        this.expandedPaths = restored.expandedPaths;
+        this.selectedPath = restored.selectedPath;
       } else if (!this.expandedPaths.includes(rootPath)) {
         this.expandedPaths.push(rootPath);
       }
