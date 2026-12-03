@@ -214,3 +214,121 @@ describe('useFileWatch', () => {
     wrapper.unmount();
   });
 });
+
+// `watchFs` resolves some time after it is called. While it is pending the tab
+// set can change again, or the window can go away; the watcher that finally
+// arrives must not be kept (or duplicated) on the strength of a stale decision.
+describe('useFileWatch starting watchers', () => {
+  /** A `watchFs` whose start-up the test completes by hand. */
+  function pendingWatchers() {
+    const starts: { path: string; unwatch: ReturnType<typeof vi.fn>; finish: () => void }[] = [];
+    vi.mocked(watchFs).mockReset();
+    vi.mocked(watchFs).mockImplementation((path) => new Promise((resolve) => {
+      const unwatch = vi.fn();
+      starts.push({ path: String(path), unwatch, finish: () => resolve(unwatch) });
+    }));
+    return starts;
+  }
+
+  function mountWatcher(store: ReturnType<typeof useEditorStore>) {
+    return mount(defineComponent({
+      setup() {
+        useFileWatch(store);
+        return () => h('div');
+      },
+    }));
+  }
+
+  it('starts one watcher per directory even when more tabs open before it is ready', async () => {
+    const starts = pendingWatchers();
+    const store = useEditorStore();
+    store.loadFile('', '/docs/a.md');
+    const wrapper = mountWatcher(store);
+    await flushPromises();
+
+    store.addTab({ filePath: '/docs/b.md' }); // same directory, first still starting
+    await flushPromises();
+    store.addTab({ filePath: '/docs/c.md' });
+    await flushPromises();
+
+    expect(starts.map((start) => start.path)).toEqual(['/docs']);
+    starts[0].finish();
+    await flushPromises();
+    expect(starts[0].unwatch).not.toHaveBeenCalled();
+    wrapper.unmount();
+    expect(starts[0].unwatch).toHaveBeenCalledOnce();
+  });
+
+  it('stops a watcher that becomes ready after its directory is no longer open', async () => {
+    const starts = pendingWatchers();
+    const store = useEditorStore();
+    store.loadFile('', '/docs/a.md');
+    const wrapper = mountWatcher(store);
+    await flushPromises();
+
+    store.loadTabFile(store.activeTabId, '', null); // the only file closes meanwhile
+    await flushPromises();
+    starts[0].finish();
+    await flushPromises();
+
+    expect(starts[0].unwatch).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
+  it('keeps only the watcher for a directory that was dropped and opened again', async () => {
+    const starts = pendingWatchers();
+    const store = useEditorStore();
+    store.loadFile('', '/docs/a.md');
+    const wrapper = mountWatcher(store);
+    await flushPromises();
+
+    store.loadTabFile(store.activeTabId, '', null);
+    await flushPromises();
+    store.loadTabFile(store.activeTabId, '', '/docs/b.md');
+    await flushPromises();
+    expect(starts).toHaveLength(2);
+
+    starts[1].finish(); // the newer start wins the race
+    starts[0].finish();
+    await flushPromises();
+
+    expect(starts[0].unwatch).toHaveBeenCalledOnce();
+    expect(starts[1].unwatch).not.toHaveBeenCalled();
+    wrapper.unmount();
+    expect(starts[1].unwatch).toHaveBeenCalledOnce();
+  });
+
+  it('stops a watcher that becomes ready after the window is gone', async () => {
+    const starts = pendingWatchers();
+    const store = useEditorStore();
+    store.loadFile('', '/docs/a.md');
+    const wrapper = mountWatcher(store);
+    await flushPromises();
+
+    wrapper.unmount();
+    starts[0].finish();
+    await flushPromises();
+
+    expect(starts[0].unwatch).toHaveBeenCalledOnce();
+  });
+
+  it('tries again later when starting a watcher fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(watchFs).mockReset();
+    vi.mocked(watchFs).mockRejectedValueOnce(new Error('no inotify watches left'));
+    const unwatch = vi.fn();
+    vi.mocked(watchFs).mockResolvedValue(unwatch);
+    const store = useEditorStore();
+    store.loadFile('', '/docs/a.md');
+    const wrapper = mountWatcher(store);
+    await flushPromises();
+    expect(warn).toHaveBeenCalledWith('Failed to watch directory:', '/docs', expect.any(Error));
+
+    store.addTab({ filePath: '/docs/b.md' }); // any change to the tab set retries
+    await flushPromises();
+
+    expect(vi.mocked(watchFs)).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+    expect(unwatch).toHaveBeenCalledOnce();
+  });
+});

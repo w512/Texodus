@@ -1,9 +1,10 @@
 import { onUnmounted, watch as vueWatch } from 'vue';
-import { watch as watchFs, type UnwatchFn, type WatchEvent } from '@tauri-apps/plugin-fs';
+import { watch as watchFs, type WatchEvent } from '@tauri-apps/plugin-fs';
 import { useWorkspaceStore } from '../stores/workspace';
 import { refreshWorkspaceTree } from '../services/workspaceService';
 import { useSettingsStore } from '../stores/settings';
 import { refreshDocumentTitles } from '../services/documentTitleService';
+import { createWatcherSet } from '../utils/watcherSet';
 
 /**
  * Watches the open workspace root recursively and auto-refreshes the sidebar
@@ -18,8 +19,6 @@ import { refreshDocumentTitles } from '../services/documentTitleService';
 export function useWorkspaceWatch(): void {
   const workspaceStore = useWorkspaceStore();
   const settingsStore = useSettingsStore();
-  let unwatch: UnwatchFn | null = null;
-  let watchedRoot: string | null = null;
   let debounceTimer: number | null = null;
 
   function scheduleRefresh() {
@@ -32,47 +31,43 @@ export function useWorkspaceWatch(): void {
     }, 400);
   }
 
-  function stop() {
-    if (debounceTimer !== null) {
-      window.clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    const fn = unwatch;
-    unwatch = null;
-    watchedRoot = null;
-    if (fn) fn();
+  function cancelScheduledRefresh() {
+    if (debounceTimer === null) return;
+    window.clearTimeout(debounceTimer);
+    debounceTimer = null;
   }
+
+  // The recursive watcher of the open root. The set owns the start-up race:
+  // a watcher is ready some time after it was asked for, and the workspace
+  // may have been replaced — or the window closed — by then.
+  const watchers = createWatcherSet<string>(
+    (rootPath) => watchFs(
+      rootPath,
+      (event) => {
+        if (changesTree(event)) scheduleRefresh();
+        else if (settingsStore.documentTitleMode === 'title') {
+          void refreshDocumentTitles(event.paths);
+        }
+      },
+      { recursive: true, delayMs: 300 },
+    ),
+    (rootPath, e) => console.warn('Failed to watch workspace root:', rootPath, e),
+  );
 
   const stopRootWatcher = vueWatch(
     () => workspaceStore.rootPath,
-    async (rootPath) => {
-      if (rootPath === watchedRoot) return;
-      stop();
-      if (!rootPath) return;
-
-      watchedRoot = rootPath;
-      try {
-        unwatch = await watchFs(
-          rootPath,
-          (event) => {
-            if (changesTree(event)) scheduleRefresh();
-            else if (settingsStore.documentTitleMode === 'title') {
-              void refreshDocumentTitles(event.paths);
-            }
-          },
-          { recursive: true, delayMs: 300 },
-        );
-      } catch (e) {
-        console.warn('Failed to watch workspace root:', rootPath, e);
-        watchedRoot = null;
-      }
+    (rootPath) => {
+      // A refresh queued for the previous root has nothing left to refresh.
+      cancelScheduledRefresh();
+      watchers.sync(rootPath ? [rootPath] : []);
     },
     { immediate: true },
   );
 
   onUnmounted(() => {
     stopRootWatcher();
-    stop();
+    cancelScheduledRefresh();
+    watchers.dispose();
   });
 }
 

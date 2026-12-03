@@ -1,5 +1,5 @@
 import { onUnmounted, watch as vueWatch } from 'vue';
-import { readTextFile, stat, watch as watchFs, type UnwatchFn } from '@tauri-apps/plugin-fs';
+import { readTextFile, stat, watch as watchFs } from '@tauri-apps/plugin-fs';
 import { useEditorStore, type Tab } from '../stores/editor';
 import { basename, dirname, isSamePath, normalizePath } from '../utils/path';
 import { promptUnsavedChanges, whenPromptsIdle } from './useUnsavedPrompt';
@@ -7,7 +7,7 @@ import { withAutoSavePaused } from './useAutoSave';
 import { saveFile, showToast, updateWindowTitle } from '../services/fileService';
 import { wasWrittenWithContent } from '../utils/writeSuppression';
 import { detectLineEnding, normalizeLineEndings } from '../utils/lineEndings';
-import { cleanupTauriEventListeners } from '../utils/tauriEventCleanup';
+import { createWatcherSet } from '../utils/watcherSet';
 import { updateDocumentTitleFromContent } from '../services/documentTitleService';
 import { getDocumentWriteVersion, waitForDocumentWrites } from '../services/documentWriteService';
 
@@ -40,21 +40,29 @@ export function mtimeValue(mtime: Date | string | number | null): string {
 }
 
 export function useFileWatch(store: EditorStore): void {
-  const unwatchByDir = new Map<string, UnwatchFn>();
   const handlingPaths = new Set<string>();
   const knownDiskVersionByPath = new Map<string, string>();
   const failedReloadToastShown = new Set<string>();
   let pollTimer: number | null = null;
   let stopped = false;
 
-  // Watched directories are normalised because the fs plugin canonicalises
-  // paths and folder renames can leave open tabs using mixed separators.
-  function stopWatching(dir: string) {
-    const unwatch = unwatchByDir.get(dir);
-    if (!unwatch) return;
-    unwatchByDir.delete(dir);
-    unwatch();
-  }
+  // One watcher per directory that holds an open file. Directories are
+  // normalised because the fs plugin canonicalises paths and folder renames
+  // can leave open tabs using mixed separators. The set owns the start-up
+  // race: a watcher is ready some time after it was asked for, and the tabs
+  // (or the window) may have changed again by then.
+  const watchers = createWatcherSet<string>(
+    (dir) => watchFs(dir, () => {
+      // fs.watch is the primary mechanism. On any event in the watched
+      // directory, re-check open files from that directory. The re-check
+      // looks at mtime/size first and reads content only when metadata
+      // changed.
+      for (const path of uniqueOpenPaths(store.tabs)) {
+        if (watchedDirectory(path) === dir) void reloadChangedPath(path);
+      }
+    }, { delayMs: 300 }),
+    (dir, e) => console.warn('Failed to watch directory:', dir, e),
+  );
 
   async function getDiskFingerprint(path: string): Promise<string | null> {
     try {
@@ -192,7 +200,7 @@ export function useFileWatch(store: EditorStore): void {
 
   const stopPathWatcher = vueWatch(
     () => uniqueOpenPaths(store.tabs),
-    async (paths) => {
+    (paths) => {
       const desiredPaths = new Set(paths);
       for (const path of [...knownDiskVersionByPath.keys()]) {
         if (!desiredPaths.has(path)) knownDiskVersionByPath.delete(path);
@@ -201,29 +209,7 @@ export function useFileWatch(store: EditorStore): void {
         if (!desiredPaths.has(path)) failedReloadToastShown.delete(path);
       }
 
-      const desiredDirs = new Set(paths.map(watchedDirectory));
-
-      for (const dir of [...unwatchByDir.keys()]) {
-        if (!desiredDirs.has(dir)) stopWatching(dir);
-      }
-
-      for (const dir of desiredDirs) {
-        if (unwatchByDir.has(dir)) continue;
-        try {
-          const unwatch = await watchFs(dir, () => {
-            // fs.watch is the primary mechanism. On any event in the watched
-            // directory, re-check open files from that directory. The re-check
-            // looks at mtime/size first and reads content only when metadata
-            // changed.
-            for (const path of uniqueOpenPaths(store.tabs)) {
-              if (watchedDirectory(path) === dir) void reloadChangedPath(path);
-            }
-          }, { delayMs: 300 });
-          unwatchByDir.set(dir, unwatch);
-        } catch (e) {
-          console.warn('Failed to watch directory:', dir, e);
-        }
-      }
+      watchers.sync(paths.map(watchedDirectory));
     },
     { immediate: true, deep: true }
   );
@@ -237,7 +223,6 @@ export function useFileWatch(store: EditorStore): void {
     stopped = true;
     stopPathWatcher();
     if (pollTimer !== null) window.clearInterval(pollTimer);
-    cleanupTauriEventListeners(unwatchByDir.values());
-    unwatchByDir.clear();
+    watchers.dispose();
   });
 }
