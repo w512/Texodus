@@ -337,7 +337,7 @@ impl Desk {
         }
     }
     fn column_width(&self) -> Option<Pixels> {
-        if let Some(width) = self.writing.resize.and_then(|drag| drag.width) {
+        if let Some(width) = self.writing.resize.and_then(column::Drag::column_width) {
             return Some(px(width as f32));
         }
         match self.prefs.document_width {
@@ -464,7 +464,8 @@ impl Render for Desk {
                     .overflow_hidden()
                     .child(content),
             )
-            .when(panel && overlay, |b| b.child(self.panel(w, cx)));
+            .when(panel && overlay, |b| b.child(self.panel(w, cx)))
+            .when(panel, |b| b.child(self.sidebar_handle(w, cx)));
         v_flex()
             .relative()
             .size_full()
@@ -600,7 +601,7 @@ impl Render for Desk {
                 )
             })
             .child(body)
-            .child(self.column_events(cx))
+            .child(self.resize_events(cx))
             .when(self.writing.focus.is_none(), |b| {
                 b.child(self.status_bar(cx))
             })

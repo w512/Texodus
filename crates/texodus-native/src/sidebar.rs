@@ -6,7 +6,6 @@ use gpui_component::{
 };
 use std::{collections::HashSet, fs, io, ops::Range, path::Path};
 
-const WIDTH: f32 = 203.;
 pub(super) struct Entry {
     pub(super) path: PathBuf,
     depth: usize,
@@ -383,7 +382,7 @@ impl Desk {
             );
         let panel = v_flex()
             .h_full()
-            .w(px(WIDTH))
+            .w(self.sidebar_width(w))
             .flex_shrink_0()
             .bg(c.bg)
             .text_color(c.text)

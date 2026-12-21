@@ -64,6 +64,7 @@ pub struct Settings {
     pub smart_typing: bool,
     pub sync: bool,
     pub sidebar: bool,
+    pub sidebar_width: u16,
     pub auto_save: bool,
     pub restore_session: bool,
 }
@@ -82,17 +83,22 @@ impl Default for Settings {
             smart_typing: true,
             sync: true,
             sidebar: false,
+            sidebar_width: 203,
             auto_save: false,
             restore_session: true,
         }
     }
 }
 impl Settings {
+    pub const SIDEBAR_MIN: u16 = 160;
+    pub const SIDEBAR_MAX: u16 = 600;
+
     pub fn load(path: &Path) -> (Self, Option<String>) {
         let result = fs::read(path)
             .and_then(|b| serde_json::from_slice::<Self>(&b).map_err(io::Error::other));
         match result {
             Ok(mut s) => {
+                s.sidebar_width = s.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX);
                 s.size = s.size.clamp(11, 32);
                 s.line_height = s.line_height.clamp(110, 220);
                 s.preview_zoom = s.preview_zoom.clamp(75, 200);

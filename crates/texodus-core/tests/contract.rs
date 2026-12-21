@@ -676,6 +676,7 @@ fn typography_and_color_preferences_round_trip() {
         preview_zoom: 125,
         line_height: 180,
         document_width: 760,
+        sidebar_width: 315,
         ..Settings::default()
     };
     prefs.store(&path).unwrap();
@@ -686,6 +687,16 @@ fn typography_and_color_preferences_round_trip() {
     )
     .unwrap();
     let (s, _) = Settings::load(&path);
+    assert_eq!(s.sidebar_width, 203);
+    for (width, expected) in [(0, 160), (900, 600)] {
+        Settings {
+            sidebar_width: width,
+            ..prefs
+        }
+        .store(&path)
+        .unwrap();
+        assert_eq!(Settings::load(&path).0.sidebar_width, expected);
+    }
     assert_eq!(
         (s.scheme, s.line_height, s.preview_zoom, s.document_width),
         (Scheme::Native, 110, 200, 360)

@@ -1,22 +1,40 @@
 use super::*;
 
 #[derive(Clone, Copy)]
+enum Edge {
+    Column { preview: bool, right: bool },
+    Sidebar,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Drag {
-    preview: bool,
-    right: bool,
+    edge: Edge,
     start: Pixels,
     initial: Pixels,
     available: Pixels,
-    pub width: Option<u16>,
+    width: Option<u16>,
 }
 
 impl Drag {
+    pub(super) fn column_width(self) -> Option<u16> {
+        self.width
+            .filter(|_| matches!(self.edge, Edge::Column { .. }))
+    }
+
+    fn sidebar(self) -> bool {
+        matches!(self.edge, Edge::Sidebar)
+    }
+
     fn moved(&self, x: Pixels) -> Option<u16> {
         let delta = f32::from(x - self.start);
         if self.width.is_none() && delta.abs() < 2. {
             return None;
         }
-        let width = f32::from(self.initial) + if self.right { 2. * delta } else { -2. * delta };
+        let Edge::Column { right, .. } = self.edge else {
+            let width = (f32::from(self.initial) + delta).round();
+            return Some(width.clamp(Settings::SIDEBAR_MIN as f32, self.available.into()) as u16);
+        };
+        let width = f32::from(self.initial) + if right { 2. * delta } else { -2. * delta };
         let max = f32::from(self.available).floor().clamp(360., 1600.);
         Some(width.round().clamp(360., max) as u16)
     }
@@ -38,7 +56,10 @@ impl Desk {
     ) -> AnyElement {
         let width = self.column_width();
         let split = self.effective_layout() == Layout::Split;
-        let active = self.writing.resize.filter(|d| d.preview == preview);
+        let active = self
+            .writing
+            .resize
+            .filter(|d| matches!(d.edge, Edge::Column { preview: p, .. } if p == preview));
         let owner = cx.entity();
         let accent = cx.theme().drag_border;
         let edges = canvas(
@@ -78,8 +99,7 @@ impl Desk {
                         hit,
                         guide,
                         Drag {
-                            preview,
-                            right,
+                            edge: Edge::Column { preview, right },
                             start: px(0.),
                             initial,
                             available,
@@ -165,9 +185,75 @@ impl Desk {
             .into_any_element()
     }
 
+    fn sidebar_limit(&self, w: &Window) -> Pixels {
+        // Leave room for both split panes or a strip to dismiss the overlay.
+        let reserve = if sidebar::narrow(w) {
+            40.
+        } else if self.effective_layout() == Layout::Split {
+            440.
+        } else {
+            360.
+        };
+        (w.viewport_size().width - px(reserve)).floor().clamp(
+            px(Settings::SIDEBAR_MIN as f32),
+            px(Settings::SIDEBAR_MAX as f32),
+        )
+    }
+
+    pub(super) fn sidebar_width(&self, w: &Window) -> Pixels {
+        let width = self
+            .writing
+            .resize
+            .filter(|d| d.sidebar())
+            .and_then(|d| d.width)
+            .unwrap_or(self.prefs.sidebar_width);
+        px(width as f32).min(self.sidebar_limit(w))
+    }
+
+    pub(super) fn sidebar_handle(&self, w: &Window, cx: &Context<Self>) -> Stateful<Div> {
+        let width = self.sidebar_width(w);
+        let accent = cx.theme().drag_border;
+        div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .left(width - px(8.))
+            // Include the boundary pixel, where the column handle also starts.
+            .w(px(9.))
+            .h_full()
+            .occlude()
+            .cursor_col_resize()
+            .border_r_1()
+            .border_color(rgba(0x00000000))
+            .hover(move |b| b.border_color(accent))
+            .when(self.writing.resize.is_some_and(Drag::sidebar), |b| {
+                b.border_color(accent)
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |d, event: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    if event.click_count == 2 {
+                        d.writing.resize = None;
+                        d.prefs.sidebar_width = Settings::default().sidebar_width;
+                        d.persist(cx);
+                    } else {
+                        d.writing.resize = Some(Drag {
+                            edge: Edge::Sidebar,
+                            start: event.position.x,
+                            initial: width,
+                            available: d.sidebar_limit(w),
+                            width: None,
+                        });
+                    }
+                    cx.notify();
+                }),
+            )
+    }
+
     // Window listeners keep the drag alive across the split or outside the
     // column. Register before the first press so fast drags need no extra frame.
-    pub(super) fn column_events(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn resize_events(&self, cx: &Context<Self>) -> AnyElement {
         let owner = cx.entity();
         let resizing = self.writing.resize.is_some();
         canvas(
@@ -208,16 +294,18 @@ impl Desk {
                     }
                     cx.stop_propagation();
                     owner.update(cx, |d, cx| {
-                        if let Some(width) = d
-                            .writing
-                            .resize
-                            .take()
-                            .and_then(|drag| drag.moved(e.position.x))
-                        {
-                            d.set_column_width(width, w, cx);
-                        } else {
-                            cx.notify();
+                        let Some(drag) = d.writing.resize.take() else {
+                            return;
+                        };
+                        if let Some(width) = drag.moved(e.position.x) {
+                            if drag.sidebar() {
+                                d.prefs.sidebar_width = width;
+                                d.persist(cx);
+                            } else {
+                                d.set_column_width(width, w, cx);
+                            }
                         }
+                        cx.notify();
                     });
                 });
             },
@@ -232,20 +320,40 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drag, px};
+    use super::{Drag, Edge, px};
+
+    #[test]
+    fn sidebar_tracks_pointer_and_respects_available_space() {
+        let drag = Drag {
+            edge: Edge::Sidebar,
+            start: px(200.),
+            initial: px(203.),
+            available: px(520.),
+            width: None,
+        };
+        assert_eq!(drag.moved(px(201.)), None);
+        assert_eq!(drag.moved(px(260.)), Some(263));
+        assert_eq!(drag.moved(px(50.)), Some(160));
+        assert_eq!(drag.moved(px(800.)), Some(520));
+    }
 
     #[test]
     fn drag_is_symmetric_and_bounded() {
         let left = Drag {
-            preview: false,
-            right: false,
+            edge: Edge::Column {
+                preview: false,
+                right: false,
+            },
             start: px(100.),
             initial: px(720.),
             available: px(1100.),
             width: None,
         };
         let right = Drag {
-            right: true,
+            edge: Edge::Column {
+                preview: false,
+                right: true,
+            },
             ..left
         };
         assert_eq!(left.moved(px(101.)), None);
