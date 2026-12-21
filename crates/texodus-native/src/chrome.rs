@@ -260,6 +260,7 @@ impl Desk {
         let prefs = self.prefs;
         let focus = self.document_focus(cx);
         let action = |op| Box::new(Command(op));
+        let sidebar_visible = self.sidebar_visible(w);
         let more = Button::new("more")
             .ghost()
             .icon(IconName::Ellipsis)
@@ -301,6 +302,15 @@ impl Desk {
                             m = m.menu(name, action(menu::format_op(format)));
                         }
                         m
+                    })
+                    .submenu("Sidebar", w, cx, move |m, _, _| {
+                        m.menu_with_check("Show Sidebar", sidebar_visible, action(Sidebar))
+                            .menu_with_check(
+                                "Show Workspace",
+                                prefs.show_workspace,
+                                action(Workspace),
+                            )
+                            .menu_with_check("Show Outline", prefs.show_outline, action(Outline))
                     })
                     .submenu("Appearance", w, cx, move |m, _, _| {
                         m.menu("Larger Text", action(Larger))

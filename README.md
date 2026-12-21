@@ -23,7 +23,8 @@ On macOS, use **Texodus → Check for Updates…** to check manually. To check o
 ## Working with Markdown
 
 - **Write and review.** Drag the column edges to adjust the line length. Switch between the editor, split view and preview without losing your place. Check off tasks directly in the preview.
-- **Navigate a project.** Open a folder, filter files with Quick Open and jump between headings in the outline. Drag the sidebar’s right edge to resize it, or double-click the edge to restore its default width. Pin tabs or use separate windows for different projects.
+- **Navigate a project.** Open a folder, filter files with Quick Open and jump between headings in the outline. Pin tabs or use separate windows for different projects.
+- **Arrange the sidebar.** Use **View → Show Workspace** and **View → Show Outline** to choose sections. Drag the horizontal divider to change their proportions or the right edge to change the sidebar width. Double-click either boundary to reset it. Press Esc to cancel a drag.
 - **Edit across a document.** Search rendered text, use regular expressions and capture groups, and undo a replacement across the whole file in one step.
 - **Publish a copy.** Preview local images, tables, highlighted code, Mermaid diagrams and TeX math. Export the current text, including unsaved edits, to HTML, PDF or plain text.
 

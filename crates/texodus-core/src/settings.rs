@@ -65,6 +65,10 @@ pub struct Settings {
     pub sync: bool,
     pub sidebar: bool,
     pub sidebar_width: u16,
+    pub show_workspace: bool,
+    pub show_outline: bool,
+    /// Workspace share of the combined section height, in thousandths.
+    pub workspace_share: u16,
     pub auto_save: bool,
     pub restore_session: bool,
 }
@@ -84,6 +88,9 @@ impl Default for Settings {
             sync: true,
             sidebar: false,
             sidebar_width: 203,
+            show_workspace: true,
+            show_outline: true,
+            workspace_share: 500,
             auto_save: false,
             restore_session: true,
         }
@@ -99,6 +106,10 @@ impl Settings {
         match result {
             Ok(mut s) => {
                 s.sidebar_width = s.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX);
+                s.workspace_share = s.workspace_share.clamp(1, 999);
+                if !s.show_workspace && !s.show_outline {
+                    s.sidebar = false;
+                }
                 s.size = s.size.clamp(11, 32);
                 s.line_height = s.line_height.clamp(110, 220);
                 s.preview_zoom = s.preview_zoom.clamp(75, 200);

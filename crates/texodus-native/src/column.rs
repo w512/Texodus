@@ -4,6 +4,7 @@ use super::*;
 enum Edge {
     Column { preview: bool, right: bool },
     Sidebar,
+    Sections,
 }
 
 #[derive(Clone, Copy)]
@@ -12,12 +13,12 @@ pub(super) struct Drag {
     start: Pixels,
     initial: Pixels,
     available: Pixels,
-    width: Option<u16>,
+    value: Option<u16>,
 }
 
 impl Drag {
     pub(super) fn column_width(self) -> Option<u16> {
-        self.width
+        self.value
             .filter(|_| matches!(self.edge, Edge::Column { .. }))
     }
 
@@ -25,10 +26,23 @@ impl Drag {
         matches!(self.edge, Edge::Sidebar)
     }
 
-    fn moved(&self, x: Pixels) -> Option<u16> {
-        let delta = f32::from(x - self.start);
-        if self.width.is_none() && delta.abs() < 2. {
+    fn coordinate(self, position: Point<Pixels>) -> Pixels {
+        if matches!(self.edge, Edge::Sections) {
+            position.y
+        } else {
+            position.x
+        }
+    }
+
+    fn moved(&self, position: Pixels) -> Option<u16> {
+        let delta = f32::from(position - self.start);
+        if self.value.is_none() && delta.abs() < 2. {
             return None;
+        }
+        if matches!(self.edge, Edge::Sections) {
+            let height = f32::from(self.available);
+            let top = (f32::from(self.initial) + delta).clamp(SECTION_MIN, height - SECTION_MIN);
+            return Some((1000. * top / height).round() as u16);
         }
         let Edge::Column { right, .. } = self.edge else {
             let width = (f32::from(self.initial) + delta).round();
@@ -40,7 +54,68 @@ impl Drag {
     }
 }
 
+pub(super) const SECTION_MIN: f32 = 68.;
+const DIVIDER_HEIGHT: f32 = 10.;
+
 impl Desk {
+    pub(super) fn workspace_share(&self) -> u16 {
+        self.writing
+            .resize
+            .filter(|d| matches!(d.edge, Edge::Sections))
+            .and_then(|d| d.value)
+            .unwrap_or(self.prefs.workspace_share)
+    }
+
+    pub(super) fn section_handle(&self, color: Hsla, cx: &Context<Self>) -> Stateful<Div> {
+        let accent = cx.theme().drag_border;
+        let active = self
+            .writing
+            .resize
+            .is_some_and(|d| matches!(d.edge, Edge::Sections));
+        div()
+            .id("section-divider")
+            .group("section-divider")
+            .h(px(DIVIDER_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .cursor_row_resize()
+            .occlude()
+            .child(
+                div()
+                    .h(px(1.))
+                    .flex_1()
+                    .mx_2()
+                    .bg(if active { accent } else { color })
+                    .group_hover("section-divider", move |line| line.bg(accent)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|d, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let Some(bounds) = d.sidebar.section_bounds else {
+                        return;
+                    };
+                    let height = f32::from(bounds.size.height) - DIVIDER_HEIGHT;
+                    if event.click_count == 2 {
+                        d.writing.resize = None;
+                        d.prefs.workspace_share = Settings::default().workspace_share;
+                        d.persist(cx);
+                    } else if height > SECTION_MIN * 2. {
+                        let top = height * d.workspace_share() as f32 / 1000.;
+                        d.writing.resize = Some(Drag {
+                            edge: Edge::Sections,
+                            start: event.position.y,
+                            initial: px(top.clamp(SECTION_MIN, height - SECTION_MIN)),
+                            available: px(height),
+                            value: None,
+                        });
+                    }
+                    cx.notify();
+                }),
+            )
+    }
+
     fn set_column_width(&mut self, width: u16, w: &mut Window, cx: &mut Context<Self>) {
         let previous = self.prefs;
         self.prefs.document_width = width;
@@ -103,7 +178,7 @@ impl Desk {
                             start: px(0.),
                             initial,
                             available,
-                            width: None,
+                            value: None,
                         },
                     )
                 })
@@ -160,7 +235,7 @@ impl Desk {
             .size_full()
             .child(content)
             .child(edges)
-            .when_some(active.and_then(|d| d.width), |panel, width| {
+            .when_some(active.and_then(|d| d.value), |panel, width| {
                 panel.child(
                     div()
                         .absolute()
@@ -205,7 +280,7 @@ impl Desk {
             .writing
             .resize
             .filter(|d| d.sidebar())
-            .and_then(|d| d.width)
+            .and_then(|d| d.value)
             .unwrap_or(self.prefs.sidebar_width);
         px(width as f32).min(self.sidebar_limit(w))
     }
@@ -243,7 +318,7 @@ impl Desk {
                             start: event.position.x,
                             initial: width,
                             available: d.sidebar_limit(w),
-                            width: None,
+                            value: None,
                         });
                     }
                     cx.notify();
@@ -255,12 +330,17 @@ impl Desk {
     // column. Register before the first press so fast drags need no extra frame.
     pub(super) fn resize_events(&self, cx: &Context<Self>) -> AnyElement {
         let owner = cx.entity();
-        let resizing = self.writing.resize.is_some();
+        let cursor = self.writing.resize.map(|drag| match drag.edge {
+            Edge::Sections => CursorStyle::ResizeUpDown,
+            _ => CursorStyle::ResizeLeftRight,
+        });
         canvas(
-            move |bounds, w, _| resizing.then(|| w.insert_hitbox(bounds, HitboxBehavior::Normal)),
+            move |bounds, w, _| {
+                cursor.map(|style| (style, w.insert_hitbox(bounds, HitboxBehavior::Normal)))
+            },
             move |_, hit, w, _| {
-                if let Some(hit) = hit {
-                    w.set_cursor_style(CursorStyle::ResizeLeftRight, &hit);
+                if let Some((style, hit)) = hit {
+                    w.set_cursor_style(style, &hit);
                 }
                 let mover = owner.clone();
                 w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
@@ -274,11 +354,11 @@ impl Desk {
                         return;
                     }
                     cx.stop_propagation();
-                    let next = drag.moved(e.position.x);
-                    if next != drag.width {
+                    let next = drag.moved(drag.coordinate(e.position));
+                    if next != drag.value {
                         mover.update(cx, |d, cx| {
                             d.writing.resize = Some(Drag {
-                                width: next,
+                                value: next,
                                 ..drag
                             });
                             cx.notify();
@@ -297,12 +377,17 @@ impl Desk {
                         let Some(drag) = d.writing.resize.take() else {
                             return;
                         };
-                        if let Some(width) = drag.moved(e.position.x) {
-                            if drag.sidebar() {
-                                d.prefs.sidebar_width = width;
-                                d.persist(cx);
-                            } else {
-                                d.set_column_width(width, w, cx);
+                        if let Some(value) = drag.moved(drag.coordinate(e.position)) {
+                            match drag.edge {
+                                Edge::Column { .. } => d.set_column_width(value, w, cx),
+                                Edge::Sidebar => {
+                                    d.prefs.sidebar_width = value;
+                                    d.persist(cx);
+                                }
+                                Edge::Sections => {
+                                    d.prefs.workspace_share = value;
+                                    d.persist(cx);
+                                }
                             }
                         }
                         cx.notify();
@@ -323,13 +408,28 @@ mod tests {
     use super::{Drag, Edge, px};
 
     #[test]
+    fn divider_tracks_vertical_motion_and_leaves_both_headers_visible() {
+        let drag = Drag {
+            edge: Edge::Sections,
+            start: px(300.),
+            initial: px(250.),
+            available: px(500.),
+            value: None,
+        };
+        let position = gpui::point(px(10.), px(350.));
+        assert_eq!(drag.moved(drag.coordinate(position)), Some(600));
+        assert_eq!(drag.moved(px(0.)), Some(136));
+        assert_eq!(drag.moved(px(900.)), Some(864));
+    }
+
+    #[test]
     fn sidebar_tracks_pointer_and_respects_available_space() {
         let drag = Drag {
             edge: Edge::Sidebar,
             start: px(200.),
             initial: px(203.),
             available: px(520.),
-            width: None,
+            value: None,
         };
         assert_eq!(drag.moved(px(201.)), None);
         assert_eq!(drag.moved(px(260.)), Some(263));
@@ -347,7 +447,7 @@ mod tests {
             start: px(100.),
             initial: px(720.),
             available: px(1100.),
-            width: None,
+            value: None,
         };
         let right = Drag {
             edge: Edge::Column {

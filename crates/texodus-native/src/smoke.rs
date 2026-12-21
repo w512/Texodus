@@ -976,21 +976,23 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         let width_sample="# Границы колонки\n\nШирина меняется симметрично. Перенос строк обновляется сразу при перемещении мыши.\n\nВ редакторе и превью остаётся одна и та же ширина. Выбранный размер сохраняется в настройках.";
         source!(width_sample,0..0);
         macro_rules! edge_drag {
-            ($from:expr,$to:expr,$count:expr)=>{{
+            ($from:expr,$to:expr,$count:expr)=>{edge_drag!($from,320.,$to,320.,$count)};
+            ($from:expr,$y:expr,$to:expr,$end:expr,$count:expr)=>{{
                 view!(|_,w,cx| w.defer(cx,move |w,cx|{
                     let button=MouseButton::Left;
-                    let position=point(px($from),px(320.));
+                    let position=point(px($from),px($y));
                     w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent{position,pressed_button:None,modifiers:Default::default()}),cx);
                     w.dispatch_event(PlatformInput::MouseDown(MouseDownEvent{button,position,modifiers:Default::default(),click_count:$count,first_mouse:false}),cx);
-                    w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent{position:point(px($to),px(320.)),pressed_button:Some(button),modifiers:Default::default()}),cx);
+                    w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent{position:point(px($to),px($end)),pressed_button:Some(button),modifiers:Default::default()}),cx);
                 }));
                 pause!(180);
             }};
         }
         macro_rules! release_edge {
-            ($to:expr)=>{{
+            ($to:expr)=>{release_edge!($to,320.)};
+            ($to:expr,$end:expr)=>{{
                 view!(|_,w,cx| w.defer(cx,move |w,cx|{
-                    w.dispatch_event(PlatformInput::MouseUp(MouseUpEvent{button:MouseButton::Left,position:point(px($to),px(320.)),modifiers:Default::default(),click_count:1}),cx);
+                    w.dispatch_event(PlatformInput::MouseUp(MouseUpEvent{button:MouseButton::Left,position:point(px($to),px($end)),modifiers:Default::default(),click_count:1}),cx);
                 }));
                 pause!(180);
             }};
@@ -998,6 +1000,35 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         pause!(600);
         view!(|d,w,cx|d.run(Op::Sidebar,w,cx));
         pause!(180);
+        let bounds=view!(|d,_,_|d.sidebar.section_bounds.unwrap());
+        let mid=f32::from(bounds.center().y);
+        edge_drag!(80.,mid,80.,mid+100.,1);
+        assert!(view!(|d,_,_|d.workspace_share()>600 && d.prefs.workspace_share==500));
+        key!("escape");
+        release_edge!(80.,mid+100.);
+        assert_eq!(view!(|d,_,_|d.workspace_share()),500);
+        edge_drag!(80.,mid,80.,mid-100.,1);
+        release_edge!(80.,mid-100.);
+        let share=view!(|d,_,_|d.prefs.workspace_share);
+        assert!((300..400).contains(&share));
+        let (dir,ack)=view!(|d,_,_|(d.profile.directory.clone(),d.profile.flush()));
+        ack.recv().await.unwrap();
+        assert_eq!(Settings::load(&dir.join("settings.json")).0.workspace_share,share);
+        capture!("sidebar-sections.png");
+        view!(|d,w,cx|d.run(Op::Workspace,w,cx));
+        pause!(120);
+        assert!(view!(|d,w,_|d.sidebar_visible(w)&&!d.prefs.show_workspace&&d.prefs.show_outline));
+        view!(|d,w,cx|d.run(Op::Outline,w,cx));
+        assert!(!view!(|d,w,_|d.sidebar_visible(w)));
+        view!(|d,w,cx|d.run(Op::Workspace,w,cx));
+        assert!(view!(|d,w,_|d.sidebar_visible(w)&&d.prefs.show_workspace&&!d.prefs.show_outline));
+        view!(|d,w,cx|d.run(Op::Outline,w,cx));
+        pause!(180);
+        assert_eq!(view!(|d,_,_|d.workspace_share()),share);
+        edge_drag!(80.,mid-100.,80.,mid-100.,2);
+        release_edge!(80.,mid-100.);
+        assert_eq!(view!(|d,_,_|d.prefs.workspace_share),500);
+        eprintln!("Sidebar sections / divider / cancellation / saved proportion / reset OK");
         edge_drag!(203.,303.,1);
         assert_eq!(view!(|d,w,_|d.sidebar_width(w)),px(303.));
         assert_eq!(view!(|d,_,_|d.prefs.sidebar_width),203);

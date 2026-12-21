@@ -1,6 +1,6 @@
 use super::*;
 use gpui_component::{
-    Colorize as _, Icon, IconName,
+    Colorize as _, ElementExt as _, Icon, IconName,
     menu::{ContextMenuExt, PopupMenuItem},
     tooltip::Tooltip,
 };
@@ -65,6 +65,7 @@ pub(super) struct Sidebar {
     error: Option<String>,
     task: Option<Task<()>>,
     pub(super) overlay: bool,
+    pub(super) section_bounds: Option<Bounds<Pixels>>,
 }
 pub(super) fn narrow(w: &Window) -> bool {
     w.viewport_size().width < px(960.)
@@ -80,14 +81,43 @@ impl Desk {
             self.prefs.sidebar
         }
     }
-    pub(super) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_section(&mut self, op: Op, w: &Window, cx: &mut Context<Self>) {
+        self.writing.resize = None;
+        let show = match op {
+            Op::Workspace => {
+                self.prefs.show_workspace = !self.prefs.show_workspace;
+                self.prefs.show_workspace
+            }
+            Op::Outline => {
+                self.prefs.show_outline = !self.prefs.show_outline;
+                self.prefs.show_outline
+            }
+            Op::Sidebar => {
+                if !self.prefs.show_workspace && !self.prefs.show_outline {
+                    self.prefs.show_workspace = true;
+                    self.prefs.show_outline = true;
+                }
+                !self.sidebar_visible(w)
+            }
+            _ => unreachable!(),
+        };
+        if !self.prefs.show_workspace && !self.prefs.show_outline {
+            self.prefs.sidebar = false;
+            self.sidebar.overlay = false;
+        } else if op == Op::Sidebar || show {
+            self.set_sidebar_visible(show, w, cx);
+        }
+        cx.notify();
+    }
+
+    fn set_sidebar_visible(&mut self, show: bool, w: &Window, cx: &mut Context<Self>) {
         if narrow(w) {
-            self.sidebar.overlay = !self.sidebar.overlay
+            self.sidebar.overlay = show
         } else {
-            self.prefs.sidebar = !self.prefs.sidebar;
+            self.prefs.sidebar = show;
             self.sidebar.overlay = false
         }
-        if self.sidebar_visible(w) {
+        if show && self.prefs.show_workspace {
             self.scan_folder(true, cx)
         }
         cx.notify();
@@ -124,6 +154,7 @@ impl Desk {
                 root: Some(path.clone()),
                 expanded: HashSet::from([path]),
                 recent: std::mem::take(&mut side.recent),
+                overlay: side.overlay,
                 ..Default::default()
             };
         } else if !force {
@@ -380,16 +411,15 @@ impl Desk {
                     .child(Icon::new(IconName::FolderOpen).size(px(15.)))
                     .on_click(cx.listener(|d, _, w, cx| d.open_folder(w, cx))),
             );
-        let panel = v_flex()
-            .h_full()
-            .w(self.sidebar_width(w))
-            .flex_shrink_0()
-            .bg(c.bg)
-            .text_color(c.text)
-            .text_size(px(12.5))
-            .px(px(9.))
-            .py_2()
-            .occlude()
+        let share = self.workspace_share();
+        let section_box = |weight: u16| {
+            v_flex()
+                .flex_1()
+                .flex_grow(weight as f32)
+                .min_h(px(column::SECTION_MIN))
+                .overflow_hidden()
+        };
+        let files = section_box(share)
             .child(workspace)
             .when(side.root.is_none(), |b| {
                 b.child(
@@ -405,11 +435,11 @@ impl Desk {
                 b.child(
                     uniform_list("workspace-entries", rows, cx.processor(Self::file_rows))
                         .w_full()
-                        .h(px(29. * rows as f32))
-                        .max_h(relative(0.45)),
+                        .flex_1()
+                        .min_h_0(),
                 )
-            })
-            .child(div().h(px(1.)).bg(c.divider).mx_2().mt_3().mb_1())
+            });
+        let outline = section_box(1000 - share)
             .child(
                 section("OUTLINE", c)
                     .child(div().flex_1())
@@ -432,6 +462,28 @@ impl Desk {
                 .flex_1()
                 .min_h_0(),
             );
+        let sections = v_flex()
+            .size_full()
+            .on_prepaint({
+                let desk = cx.entity();
+                move |bounds, _, cx| desk.update(cx, |d, _| d.sidebar.section_bounds = Some(bounds))
+            })
+            .when(self.prefs.show_workspace, |b| b.child(files))
+            .when(self.prefs.show_workspace && self.prefs.show_outline, |b| {
+                b.child(self.section_handle(c.divider, cx))
+            })
+            .when(self.prefs.show_outline, |b| b.child(outline));
+        let panel = v_flex()
+            .h_full()
+            .w(self.sidebar_width(w))
+            .flex_shrink_0()
+            .bg(c.bg)
+            .text_color(c.text)
+            .text_size(px(12.5))
+            .px(px(9.))
+            .py_2()
+            .occlude()
+            .child(sections);
         if narrow(w) {
             h_flex()
                 .absolute()
@@ -561,11 +613,8 @@ impl Desk {
             recent,
             ..Default::default()
         };
-        if !self.sidebar_visible(w) {
-            self.toggle_sidebar(w, cx);
-        } else {
-            self.scan_folder(true, cx);
-        }
+        self.prefs.show_workspace = true;
+        self.set_sidebar_visible(true, w, cx);
         self.persist(cx);
     }
 }

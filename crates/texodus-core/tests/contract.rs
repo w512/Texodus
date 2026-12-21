@@ -677,6 +677,8 @@ fn typography_and_color_preferences_round_trip() {
         line_height: 180,
         document_width: 760,
         sidebar_width: 315,
+        show_outline: false,
+        workspace_share: 375,
         ..Settings::default()
     };
     prefs.store(&path).unwrap();
@@ -688,6 +690,19 @@ fn typography_and_color_preferences_round_trip() {
     .unwrap();
     let (s, _) = Settings::load(&path);
     assert_eq!(s.sidebar_width, 203);
+    assert!(s.show_workspace && s.show_outline);
+    assert_eq!(s.workspace_share, 500);
+    Settings {
+        sidebar: true,
+        show_workspace: false,
+        workspace_share: 1200,
+        ..prefs
+    }
+    .store(&path)
+    .unwrap();
+    let (hidden, _) = Settings::load(&path);
+    assert!(!hidden.sidebar && !hidden.show_workspace && !hidden.show_outline);
+    assert_eq!(hidden.workspace_share, 999);
     for (width, expected) in [(0, 160), (900, 600)] {
         Settings {
             sidebar_width: width,

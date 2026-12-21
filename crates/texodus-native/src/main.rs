@@ -55,6 +55,7 @@ struct Desk {
     writing: writing::Writing,
     focus: FocusHandle,
     window_title: String,
+    menu_state: Option<Settings>,
     about_window: Option<AnyWindowHandle>,
     settings_window: Option<AnyWindowHandle>,
     prefs: Settings,
@@ -90,6 +91,7 @@ impl Desk {
             tabs: Tabs::new(Pane::new("", w, cx)),
             focus: cx.focus_handle(),
             window_title: String::new(),
+            menu_state: None,
             about_window: None,
             settings_window: None,
             prefs,
@@ -218,7 +220,10 @@ impl Desk {
             QuickOpen => self.open_quick(w, cx),
             Open => self.open(None, w, cx),
             OpenFolder => self.open_folder(w, cx),
-            Sidebar => self.toggle_sidebar(w, cx),
+            Sidebar | Workspace | Outline => {
+                self.leave_focus(w, cx);
+                self.toggle_section(op, w, cx);
+            }
             Export(format) => self.export_to(format, None, w, cx),
             Save | SaveAs => self.save(op == SaveAs, w, cx),
             Close => self.close(false, w, cx),
@@ -327,11 +332,6 @@ impl Desk {
                     self.schedule(id, w, cx);
                 }
             }
-            if previous.auto_save != self.prefs.auto_save
-                || previous.restore_session != self.prefs.restore_session
-            {
-                menu::install(self.prefs, cx);
-            }
             self.persist(cx);
             cx.notify()
         }
@@ -393,6 +393,21 @@ impl Desk {
 impl Render for Desk {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use Op::*;
+        // Overlay and focus mode can change visibility without changing preferences.
+        if w.is_window_active() {
+            let state = Settings {
+                sidebar: self.sidebar_visible(w),
+                show_workspace: self.prefs.show_workspace,
+                show_outline: self.prefs.show_outline,
+                auto_save: self.prefs.auto_save,
+                restore_session: self.prefs.restore_session,
+                ..Settings::default()
+            };
+            if self.menu_state != Some(state) {
+                menu::install(state, cx);
+                self.menu_state = Some(state);
+            }
+        }
         let modal = self.file_prompt.is_some();
         self.writing.format_bounds = None;
         let doc = self.tabs.current();

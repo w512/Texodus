@@ -131,7 +131,8 @@ impl Desk {
         .detach();
         cx.observe_window_activation(w, |desk, w, cx| {
             if w.is_window_active() {
-                menu::install(desk.prefs, cx);
+                desk.menu_state = None;
+                cx.notify();
                 windows::active(w.window_handle(), cx);
                 desk.scan_folder(true, cx);
                 desk.refresh_resources(cx);
