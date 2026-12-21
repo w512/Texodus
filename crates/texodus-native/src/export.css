@@ -1,0 +1,14 @@
+body { max-width: 48rem; margin: auto; padding: 2rem 5%; color: #202630; background: white; font: 17px/1.58 system-ui, sans-serif; overflow-wrap: anywhere }
+h1,h2,h3,h4 { line-height: 1.22; break-after: avoid }
+a { color: #125db5 }
+blockquote { border-left: .22rem solid #aebed0; margin-left: 0; padding-left: 1rem; color: #435367 }
+code { font: .9em/1.5 ui-monospace, monospace; background: #f0f4f9; padding: .12em .25em; border-radius: .2em }
+pre { white-space: pre-wrap; background: #f0f4f9; padding: 1em; border-radius: .4em }
+pre code { padding: 0 }
+table { border-collapse: collapse; max-width: 100% }
+th,td { border: 1px solid #becad6; padding: .3em .65em }
+th { background: #eff4fa }
+img { max-width: 100%; height: auto }
+li > p:first-of-type { display: inline }
+tr,img { break-inside: avoid }
+@media print { body { padding: 0; font-size: 11pt } img { max-height: 80vh; object-fit: contain } }

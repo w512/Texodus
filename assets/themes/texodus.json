@@ -1,0 +1,1626 @@
+{
+  "name": "Texodus",
+  "author": "Texodus",
+  "themes": [
+    {
+      "name": "Texodus Default Light",
+      "mode": "light",
+      "colors": {
+        "background": "#fafafa",
+        "foreground": "#1a1d23",
+        "title_bar.background": "#f3f4f6",
+        "title_bar.border": "#e2e5ea",
+        "border": "#e2e5ea",
+        "input.border": "#e2e5ea",
+        "muted.background": "#f3f4f6",
+        "muted.foreground": "#6b7280",
+        "panel.background": "#f3f4f6",
+        "accent.background": "#6366f11f",
+        "accent.foreground": "#1a1d23",
+        "primary.background": "#6366f1",
+        "primary.foreground": "#fafafa",
+        "ring": "#6366f1",
+        "link": "#6366f1",
+        "secondary.background": "#f3f4f6",
+        "secondary.foreground": "#1a1d23",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#fafafa",
+        "popover.foreground": "#1a1d23",
+        "danger.background": "#dc2626",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#6366f11f",
+        "list.active.border": "#6366f1"
+      },
+      "highlight": {
+        "editor.background": "#e9ecf1",
+        "editor.foreground": "#1a1d23",
+        "editor.active_line.background": "#f3f4f6",
+        "editor.line_number": "#6b7280",
+        "editor.active_line_number": "#1a1d23",
+        "syntax": {
+          "comment": {
+            "color": "#535760"
+          },
+          "keyword": {
+            "color": "#6605c7"
+          },
+          "string": {
+            "color": "#18b450"
+          },
+          "number": {
+            "color": "#c96803"
+          },
+          "function": {
+            "color": "#0460c8"
+          },
+          "variable": {
+            "color": "#535c79"
+          },
+          "punctuation": {
+            "color": "#5b6371"
+          },
+          "title": {
+            "color": "#1a1d23"
+          },
+          "type": {
+            "color": "#0460c8"
+          },
+          "constant": {
+            "color": "#c96803"
+          },
+          "operator": {
+            "color": "#6605c7"
+          },
+          "boolean": {
+            "color": "#c96803"
+          },
+          "link_text": {
+            "color": "#6366f1"
+          },
+          "link_uri": {
+            "color": "#6366f1"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Default Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#0d0f14",
+        "foreground": "#e2e4eb",
+        "title_bar.background": "#151821",
+        "title_bar.border": "#252836",
+        "border": "#252836",
+        "input.border": "#252836",
+        "muted.background": "#151821",
+        "muted.foreground": "#6b7280",
+        "panel.background": "#151821",
+        "accent.background": "#818cf826",
+        "accent.foreground": "#e2e4eb",
+        "primary.background": "#818cf8",
+        "primary.foreground": "#0d0f14",
+        "ring": "#818cf8",
+        "link": "#818cf8",
+        "secondary.background": "#151821",
+        "secondary.foreground": "#e2e4eb",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#0d0f14",
+        "popover.foreground": "#e2e4eb",
+        "danger.background": "#f87171",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#818cf826",
+        "list.active.border": "#818cf8"
+      },
+      "highlight": {
+        "editor.background": "#1b2030",
+        "editor.foreground": "#e2e4eb",
+        "editor.active_line.background": "#151821",
+        "editor.line_number": "#6b7280",
+        "editor.active_line_number": "#e2e4eb",
+        "syntax": {
+          "comment": {
+            "color": "#6b7280"
+          },
+          "keyword": {
+            "color": "#c084fc"
+          },
+          "string": {
+            "color": "#86efac"
+          },
+          "number": {
+            "color": "#fdba74"
+          },
+          "function": {
+            "color": "#93c5fd"
+          },
+          "variable": {
+            "color": "#e2e4eb"
+          },
+          "punctuation": {
+            "color": "#9ca3af"
+          },
+          "title": {
+            "color": "#e2e4eb"
+          },
+          "type": {
+            "color": "#93c5fd"
+          },
+          "constant": {
+            "color": "#fdba74"
+          },
+          "operator": {
+            "color": "#c084fc"
+          },
+          "boolean": {
+            "color": "#fdba74"
+          },
+          "link_text": {
+            "color": "#818cf8"
+          },
+          "link_uri": {
+            "color": "#818cf8"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Solarized Light",
+      "mode": "light",
+      "colors": {
+        "background": "#fdf6e3",
+        "foreground": "#657b83",
+        "title_bar.background": "#eee8d5",
+        "title_bar.border": "#d8d2b8",
+        "border": "#d8d2b8",
+        "input.border": "#d8d2b8",
+        "muted.background": "#eee8d5",
+        "muted.foreground": "#93a1a1",
+        "panel.background": "#eee8d5",
+        "accent.background": "#268bd21f",
+        "accent.foreground": "#657b83",
+        "primary.background": "#268bd2",
+        "primary.foreground": "#fdf6e3",
+        "ring": "#268bd2",
+        "link": "#268bd2",
+        "secondary.background": "#eee8d5",
+        "secondary.foreground": "#657b83",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#fdf6e3",
+        "popover.foreground": "#657b83",
+        "danger.background": "#dc322f",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#268bd21f",
+        "list.active.border": "#268bd2"
+      },
+      "highlight": {
+        "editor.background": "#e9dfc4",
+        "editor.foreground": "#657b83",
+        "editor.active_line.background": "#eee8d5",
+        "editor.line_number": "#93a1a1",
+        "editor.active_line_number": "#657b83",
+        "syntax": {
+          "comment": {
+            "color": "#586e75"
+          },
+          "keyword": {
+            "color": "#859900"
+          },
+          "string": {
+            "color": "#2aa198"
+          },
+          "number": {
+            "color": "#d33682"
+          },
+          "function": {
+            "color": "#268bd2"
+          },
+          "variable": {
+            "color": "#b58900"
+          },
+          "punctuation": {
+            "color": "#525f61"
+          },
+          "title": {
+            "color": "#cb4b16"
+          },
+          "type": {
+            "color": "#268bd2"
+          },
+          "constant": {
+            "color": "#d33682"
+          },
+          "operator": {
+            "color": "#859900"
+          },
+          "boolean": {
+            "color": "#d33682"
+          },
+          "link_text": {
+            "color": "#268bd2"
+          },
+          "link_uri": {
+            "color": "#268bd2"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Solarized Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#002b36",
+        "foreground": "#839496",
+        "title_bar.background": "#073642",
+        "title_bar.border": "#0d3f4f",
+        "border": "#0d3f4f",
+        "input.border": "#0d3f4f",
+        "muted.background": "#073642",
+        "muted.foreground": "#586e75",
+        "panel.background": "#073642",
+        "accent.background": "#268bd233",
+        "accent.foreground": "#839496",
+        "primary.background": "#268bd2",
+        "primary.foreground": "#002b36",
+        "ring": "#268bd2",
+        "link": "#268bd2",
+        "secondary.background": "#073642",
+        "secondary.foreground": "#839496",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#002b36",
+        "popover.foreground": "#839496",
+        "danger.background": "#dc322f",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#268bd233",
+        "list.active.border": "#268bd2"
+      },
+      "highlight": {
+        "editor.background": "#103e4a",
+        "editor.foreground": "#839496",
+        "editor.active_line.background": "#073642",
+        "editor.line_number": "#586e75",
+        "editor.active_line_number": "#839496",
+        "syntax": {
+          "comment": {
+            "color": "#586e75"
+          },
+          "keyword": {
+            "color": "#859900"
+          },
+          "string": {
+            "color": "#2aa198"
+          },
+          "number": {
+            "color": "#d33682"
+          },
+          "function": {
+            "color": "#268bd2"
+          },
+          "variable": {
+            "color": "#b58900"
+          },
+          "punctuation": {
+            "color": "#839496"
+          },
+          "title": {
+            "color": "#cb4b16"
+          },
+          "type": {
+            "color": "#268bd2"
+          },
+          "constant": {
+            "color": "#d33682"
+          },
+          "operator": {
+            "color": "#859900"
+          },
+          "boolean": {
+            "color": "#d33682"
+          },
+          "link_text": {
+            "color": "#268bd2"
+          },
+          "link_uri": {
+            "color": "#268bd2"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Nord Light",
+      "mode": "light",
+      "colors": {
+        "background": "#eceff4",
+        "foreground": "#2e3440",
+        "title_bar.background": "#e5e9f0",
+        "title_bar.border": "#d8dee9",
+        "border": "#d8dee9",
+        "input.border": "#d8dee9",
+        "muted.background": "#e5e9f0",
+        "muted.foreground": "#4c566a",
+        "panel.background": "#e5e9f0",
+        "accent.background": "#5e81ac1f",
+        "accent.foreground": "#2e3440",
+        "primary.background": "#5e81ac",
+        "primary.foreground": "#eceff4",
+        "ring": "#5e81ac",
+        "link": "#5e81ac",
+        "secondary.background": "#e5e9f0",
+        "secondary.foreground": "#2e3440",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#eceff4",
+        "popover.foreground": "#2e3440",
+        "danger.background": "#bf616a",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#5e81ac1f",
+        "list.active.border": "#5e81ac"
+      },
+      "highlight": {
+        "editor.background": "#dce2ec",
+        "editor.foreground": "#2e3440",
+        "editor.active_line.background": "#e5e9f0",
+        "editor.line_number": "#4c566a",
+        "editor.active_line_number": "#2e3440",
+        "syntax": {
+          "comment": {
+            "color": "#616e88"
+          },
+          "keyword": {
+            "color": "#436689"
+          },
+          "string": {
+            "color": "#64824a"
+          },
+          "number": {
+            "color": "#7b5173"
+          },
+          "function": {
+            "color": "#3a7f92"
+          },
+          "variable": {
+            "color": "#4a5e82"
+          },
+          "punctuation": {
+            "color": "#4b5f81"
+          },
+          "title": {
+            "color": "#5e81ac"
+          },
+          "type": {
+            "color": "#3a7f92"
+          },
+          "constant": {
+            "color": "#7b5173"
+          },
+          "operator": {
+            "color": "#436689"
+          },
+          "boolean": {
+            "color": "#7b5173"
+          },
+          "link_text": {
+            "color": "#5e81ac"
+          },
+          "link_uri": {
+            "color": "#5e81ac"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Nord Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#2e3440",
+        "foreground": "#eceff4",
+        "title_bar.background": "#3b4252",
+        "title_bar.border": "#4c566a",
+        "border": "#4c566a",
+        "input.border": "#4c566a",
+        "muted.background": "#3b4252",
+        "muted.foreground": "#d8dee9",
+        "panel.background": "#3b4252",
+        "accent.background": "#88c0d026",
+        "accent.foreground": "#eceff4",
+        "primary.background": "#88c0d0",
+        "primary.foreground": "#2e3440",
+        "ring": "#88c0d0",
+        "link": "#88c0d0",
+        "secondary.background": "#3b4252",
+        "secondary.foreground": "#eceff4",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#2e3440",
+        "popover.foreground": "#eceff4",
+        "danger.background": "#bf616a",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#88c0d026",
+        "list.active.border": "#88c0d0"
+      },
+      "highlight": {
+        "editor.background": "#3b4558",
+        "editor.foreground": "#eceff4",
+        "editor.active_line.background": "#3b4252",
+        "editor.line_number": "#d8dee9",
+        "editor.active_line_number": "#eceff4",
+        "syntax": {
+          "comment": {
+            "color": "#616e88"
+          },
+          "keyword": {
+            "color": "#81a1c1"
+          },
+          "string": {
+            "color": "#a3be8c"
+          },
+          "number": {
+            "color": "#b48ead"
+          },
+          "function": {
+            "color": "#88c0d0"
+          },
+          "variable": {
+            "color": "#d8dee9"
+          },
+          "punctuation": {
+            "color": "#eceff4"
+          },
+          "title": {
+            "color": "#88c0d0"
+          },
+          "type": {
+            "color": "#88c0d0"
+          },
+          "constant": {
+            "color": "#b48ead"
+          },
+          "operator": {
+            "color": "#81a1c1"
+          },
+          "boolean": {
+            "color": "#b48ead"
+          },
+          "link_text": {
+            "color": "#88c0d0"
+          },
+          "link_uri": {
+            "color": "#88c0d0"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Monokai Light",
+      "mode": "light",
+      "colors": {
+        "background": "#fafafa",
+        "foreground": "#272822",
+        "title_bar.background": "#f4f4f4",
+        "title_bar.border": "#e0e0e0",
+        "border": "#e0e0e0",
+        "input.border": "#e0e0e0",
+        "muted.background": "#f4f4f4",
+        "muted.foreground": "#75715e",
+        "panel.background": "#f4f4f4",
+        "accent.background": "#f926721a",
+        "accent.foreground": "#272822",
+        "primary.background": "#f92672",
+        "primary.foreground": "#fafafa",
+        "ring": "#f92672",
+        "link": "#f92672",
+        "secondary.background": "#f4f4f4",
+        "secondary.foreground": "#272822",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#fafafa",
+        "popover.foreground": "#272822",
+        "danger.background": "#d6206b",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#f926721a",
+        "list.active.border": "#f92672"
+      },
+      "highlight": {
+        "editor.background": "#eaeae5",
+        "editor.foreground": "#272822",
+        "editor.active_line.background": "#f4f4f4",
+        "editor.line_number": "#75715e",
+        "editor.active_line_number": "#272822",
+        "syntax": {
+          "comment": {
+            "color": "#75715e"
+          },
+          "keyword": {
+            "color": "#c7054b"
+          },
+          "string": {
+            "color": "#ad9f1f"
+          },
+          "number": {
+            "color": "#4900cc"
+          },
+          "function": {
+            "color": "#a6e22e"
+          },
+          "variable": {
+            "color": "#ca6e02"
+          },
+          "punctuation": {
+            "color": "#858547"
+          },
+          "title": {
+            "color": "#f92672"
+          },
+          "type": {
+            "color": "#a6e22e"
+          },
+          "constant": {
+            "color": "#4900cc"
+          },
+          "operator": {
+            "color": "#c7054b"
+          },
+          "boolean": {
+            "color": "#4900cc"
+          },
+          "link_text": {
+            "color": "#f92672"
+          },
+          "link_uri": {
+            "color": "#f92672"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Monokai Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#272822",
+        "foreground": "#f8f8f2",
+        "title_bar.background": "#3e3d32",
+        "title_bar.border": "#49483e",
+        "border": "#49483e",
+        "input.border": "#49483e",
+        "muted.background": "#3e3d32",
+        "muted.foreground": "#75715e",
+        "panel.background": "#3e3d32",
+        "accent.background": "#66d9e826",
+        "accent.foreground": "#f8f8f2",
+        "primary.background": "#66d9e8",
+        "primary.foreground": "#272822",
+        "ring": "#66d9e8",
+        "link": "#66d9e8",
+        "secondary.background": "#3e3d32",
+        "secondary.foreground": "#f8f8f2",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#272822",
+        "popover.foreground": "#f8f8f2",
+        "danger.background": "#f92672",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#66d9e826",
+        "list.active.border": "#66d9e8"
+      },
+      "highlight": {
+        "editor.background": "#383a30",
+        "editor.foreground": "#f8f8f2",
+        "editor.active_line.background": "#3e3d32",
+        "editor.line_number": "#75715e",
+        "editor.active_line_number": "#f8f8f2",
+        "syntax": {
+          "comment": {
+            "color": "#75715e"
+          },
+          "keyword": {
+            "color": "#f92672"
+          },
+          "string": {
+            "color": "#e6db74"
+          },
+          "number": {
+            "color": "#ae81ff"
+          },
+          "function": {
+            "color": "#a6e22e"
+          },
+          "variable": {
+            "color": "#fd971f"
+          },
+          "punctuation": {
+            "color": "#f8f8f2"
+          },
+          "title": {
+            "color": "#a6e22e"
+          },
+          "type": {
+            "color": "#a6e22e"
+          },
+          "constant": {
+            "color": "#ae81ff"
+          },
+          "operator": {
+            "color": "#f92672"
+          },
+          "boolean": {
+            "color": "#ae81ff"
+          },
+          "link_text": {
+            "color": "#66d9e8"
+          },
+          "link_uri": {
+            "color": "#66d9e8"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Dracula Light",
+      "mode": "light",
+      "colors": {
+        "background": "#f8f8f2",
+        "foreground": "#282a36",
+        "title_bar.background": "#f0f0eb",
+        "title_bar.border": "#e0dfd6",
+        "border": "#e0dfd6",
+        "input.border": "#e0dfd6",
+        "muted.background": "#f0f0eb",
+        "muted.foreground": "#6272a4",
+        "panel.background": "#f0f0eb",
+        "accent.background": "#6272a41f",
+        "accent.foreground": "#282a36",
+        "primary.background": "#6272a4",
+        "primary.foreground": "#f8f8f2",
+        "ring": "#6272a4",
+        "link": "#6272a4",
+        "secondary.background": "#f0f0eb",
+        "secondary.foreground": "#282a36",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#f8f8f2",
+        "popover.foreground": "#282a36",
+        "danger.background": "#ff5555",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#6272a41f",
+        "list.active.border": "#6272a4"
+      },
+      "highlight": {
+        "editor.background": "#e6e6df",
+        "editor.foreground": "#282a36",
+        "editor.active_line.background": "#f0f0eb",
+        "editor.line_number": "#6272a4",
+        "editor.active_line_number": "#282a36",
+        "syntax": {
+          "comment": {
+            "color": "#6272a4"
+          },
+          "keyword": {
+            "color": "#cc0075"
+          },
+          "string": {
+            "color": "#b4c408"
+          },
+          "number": {
+            "color": "#560bc1"
+          },
+          "function": {
+            "color": "#06c636"
+          },
+          "variable": {
+            "color": "#cc6900"
+          },
+          "punctuation": {
+            "color": "#858547"
+          },
+          "title": {
+            "color": "#7c3aed"
+          },
+          "type": {
+            "color": "#06c636"
+          },
+          "constant": {
+            "color": "#560bc1"
+          },
+          "operator": {
+            "color": "#cc0075"
+          },
+          "boolean": {
+            "color": "#560bc1"
+          },
+          "link_text": {
+            "color": "#6272a4"
+          },
+          "link_uri": {
+            "color": "#6272a4"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Dracula Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#282a36",
+        "foreground": "#f8f8f2",
+        "title_bar.background": "#44475a",
+        "title_bar.border": "#44475a",
+        "border": "#44475a",
+        "input.border": "#44475a",
+        "muted.background": "#44475a",
+        "muted.foreground": "#6272a4",
+        "panel.background": "#44475a",
+        "accent.background": "#bd93f926",
+        "accent.foreground": "#f8f8f2",
+        "primary.background": "#bd93f9",
+        "primary.foreground": "#282a36",
+        "ring": "#bd93f9",
+        "link": "#bd93f9",
+        "secondary.background": "#44475a",
+        "secondary.foreground": "#f8f8f2",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#282a36",
+        "popover.foreground": "#f8f8f2",
+        "danger.background": "#ff5555",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#bd93f926",
+        "list.active.border": "#bd93f9"
+      },
+      "highlight": {
+        "editor.background": "#383b4e",
+        "editor.foreground": "#f8f8f2",
+        "editor.active_line.background": "#44475a",
+        "editor.line_number": "#6272a4",
+        "editor.active_line_number": "#f8f8f2",
+        "syntax": {
+          "comment": {
+            "color": "#6272a4"
+          },
+          "keyword": {
+            "color": "#ff79c6"
+          },
+          "string": {
+            "color": "#f1fa8c"
+          },
+          "number": {
+            "color": "#bd93f9"
+          },
+          "function": {
+            "color": "#50fa7b"
+          },
+          "variable": {
+            "color": "#ffb86c"
+          },
+          "punctuation": {
+            "color": "#f8f8f2"
+          },
+          "title": {
+            "color": "#bd93f9"
+          },
+          "type": {
+            "color": "#50fa7b"
+          },
+          "constant": {
+            "color": "#bd93f9"
+          },
+          "operator": {
+            "color": "#ff79c6"
+          },
+          "boolean": {
+            "color": "#bd93f9"
+          },
+          "link_text": {
+            "color": "#bd93f9"
+          },
+          "link_uri": {
+            "color": "#bd93f9"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus GitHub Light",
+      "mode": "light",
+      "colors": {
+        "background": "#ffffff",
+        "foreground": "#24292f",
+        "title_bar.background": "#f6f8fa",
+        "title_bar.border": "#d0d7de",
+        "border": "#d0d7de",
+        "input.border": "#d0d7de",
+        "muted.background": "#f6f8fa",
+        "muted.foreground": "#57606a",
+        "panel.background": "#f6f8fa",
+        "accent.background": "#0969da1f",
+        "accent.foreground": "#24292f",
+        "primary.background": "#0969da",
+        "primary.foreground": "#ffffff",
+        "ring": "#0969da",
+        "link": "#0969da",
+        "secondary.background": "#f6f8fa",
+        "secondary.foreground": "#24292f",
+        "secondary.hover.background": "#0000000a",
+        "popover.background": "#ffffff",
+        "popover.foreground": "#24292f",
+        "danger.background": "#cf222e",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#0969da1f",
+        "list.active.border": "#0969da"
+      },
+      "highlight": {
+        "editor.background": "#e9eef3",
+        "editor.foreground": "#24292f",
+        "editor.active_line.background": "#f6f8fa",
+        "editor.line_number": "#57606a",
+        "editor.active_line_number": "#24292f",
+        "syntax": {
+          "comment": {
+            "color": "#515961"
+          },
+          "keyword": {
+            "color": "#cc0d00"
+          },
+          "string": {
+            "color": "#006fcc"
+          },
+          "number": {
+            "color": "#006ccc"
+          },
+          "function": {
+            "color": "#6200cc"
+          },
+          "variable": {
+            "color": "#cc6000"
+          },
+          "punctuation": {
+            "color": "#42698a"
+          },
+          "title": {
+            "color": "#24292f"
+          },
+          "type": {
+            "color": "#6200cc"
+          },
+          "constant": {
+            "color": "#006ccc"
+          },
+          "operator": {
+            "color": "#cc0d00"
+          },
+          "boolean": {
+            "color": "#006ccc"
+          },
+          "link_text": {
+            "color": "#0969da"
+          },
+          "link_uri": {
+            "color": "#0969da"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus GitHub Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#0d1117",
+        "foreground": "#e6edf3",
+        "title_bar.background": "#161b22",
+        "title_bar.border": "#30363d",
+        "border": "#30363d",
+        "input.border": "#30363d",
+        "muted.background": "#161b22",
+        "muted.foreground": "#8b949e",
+        "panel.background": "#161b22",
+        "accent.background": "#58a6ff26",
+        "accent.foreground": "#e6edf3",
+        "primary.background": "#58a6ff",
+        "primary.foreground": "#0d1117",
+        "ring": "#58a6ff",
+        "link": "#58a6ff",
+        "secondary.background": "#161b22",
+        "secondary.foreground": "#e6edf3",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#0d1117",
+        "popover.foreground": "#e6edf3",
+        "danger.background": "#f85149",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#58a6ff26",
+        "list.active.border": "#58a6ff"
+      },
+      "highlight": {
+        "editor.background": "#1c2532",
+        "editor.foreground": "#e6edf3",
+        "editor.active_line.background": "#161b22",
+        "editor.line_number": "#8b949e",
+        "editor.active_line_number": "#e6edf3",
+        "syntax": {
+          "comment": {
+            "color": "#8b949e"
+          },
+          "keyword": {
+            "color": "#ff7b72"
+          },
+          "string": {
+            "color": "#a5d6ff"
+          },
+          "number": {
+            "color": "#79c0ff"
+          },
+          "function": {
+            "color": "#d2a8ff"
+          },
+          "variable": {
+            "color": "#ffa657"
+          },
+          "punctuation": {
+            "color": "#e6edf3"
+          },
+          "title": {
+            "color": "#e6edf3"
+          },
+          "type": {
+            "color": "#d2a8ff"
+          },
+          "constant": {
+            "color": "#79c0ff"
+          },
+          "operator": {
+            "color": "#ff7b72"
+          },
+          "boolean": {
+            "color": "#79c0ff"
+          },
+          "link_text": {
+            "color": "#58a6ff"
+          },
+          "link_uri": {
+            "color": "#58a6ff"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Catppuccin Light",
+      "mode": "light",
+      "colors": {
+        "background": "#eff1f5",
+        "foreground": "#4c4f69",
+        "title_bar.background": "#e6e9ef",
+        "title_bar.border": "#ccd0da",
+        "border": "#ccd0da",
+        "input.border": "#ccd0da",
+        "muted.background": "#e6e9ef",
+        "muted.foreground": "#9ca0b0",
+        "panel.background": "#e6e9ef",
+        "accent.background": "#8839ef1f",
+        "accent.foreground": "#4c4f69",
+        "primary.background": "#8839ef",
+        "primary.foreground": "#eff1f5",
+        "ring": "#8839ef",
+        "link": "#8839ef",
+        "secondary.background": "#e6e9ef",
+        "secondary.foreground": "#4c4f69",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#eff1f5",
+        "popover.foreground": "#4c4f69",
+        "danger.background": "#d20f39",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#8839ef1f",
+        "list.active.border": "#8839ef"
+      },
+      "highlight": {
+        "editor.background": "#dce0e9",
+        "editor.foreground": "#4c4f69",
+        "editor.active_line.background": "#e6e9ef",
+        "editor.line_number": "#9ca0b0",
+        "editor.active_line_number": "#4c4f69",
+        "syntax": {
+          "comment": {
+            "color": "#6c7086"
+          },
+          "keyword": {
+            "color": "#5f11bb"
+          },
+          "string": {
+            "color": "#379d2f"
+          },
+          "number": {
+            "color": "#c45008"
+          },
+          "function": {
+            "color": "#0850c4"
+          },
+          "variable": {
+            "color": "#9f3f2d"
+          },
+          "punctuation": {
+            "color": "#2543a7"
+          },
+          "title": {
+            "color": "#8839ef"
+          },
+          "type": {
+            "color": "#0850c4"
+          },
+          "constant": {
+            "color": "#c45008"
+          },
+          "operator": {
+            "color": "#5f11bb"
+          },
+          "boolean": {
+            "color": "#c45008"
+          },
+          "link_text": {
+            "color": "#8839ef"
+          },
+          "link_uri": {
+            "color": "#8839ef"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Catppuccin Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#1e1e2e",
+        "foreground": "#cdd6f4",
+        "title_bar.background": "#181825",
+        "title_bar.border": "#313244",
+        "border": "#313244",
+        "input.border": "#313244",
+        "muted.background": "#181825",
+        "muted.foreground": "#6c7086",
+        "panel.background": "#181825",
+        "accent.background": "#cba6f726",
+        "accent.foreground": "#cdd6f4",
+        "primary.background": "#cba6f7",
+        "primary.foreground": "#1e1e2e",
+        "ring": "#cba6f7",
+        "link": "#cba6f7",
+        "secondary.background": "#181825",
+        "secondary.foreground": "#cdd6f4",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#1e1e2e",
+        "popover.foreground": "#cdd6f4",
+        "danger.background": "#f38ba8",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#cba6f726",
+        "list.active.border": "#cba6f7"
+      },
+      "highlight": {
+        "editor.background": "#2b2b40",
+        "editor.foreground": "#cdd6f4",
+        "editor.active_line.background": "#181825",
+        "editor.line_number": "#6c7086",
+        "editor.active_line_number": "#cdd6f4",
+        "syntax": {
+          "comment": {
+            "color": "#6c7086"
+          },
+          "keyword": {
+            "color": "#cba6f7"
+          },
+          "string": {
+            "color": "#a6e3a1"
+          },
+          "number": {
+            "color": "#fab387"
+          },
+          "function": {
+            "color": "#89b4fa"
+          },
+          "variable": {
+            "color": "#f5e0dc"
+          },
+          "punctuation": {
+            "color": "#cdd6f4"
+          },
+          "title": {
+            "color": "#cba6f7"
+          },
+          "type": {
+            "color": "#89b4fa"
+          },
+          "constant": {
+            "color": "#fab387"
+          },
+          "operator": {
+            "color": "#cba6f7"
+          },
+          "boolean": {
+            "color": "#fab387"
+          },
+          "link_text": {
+            "color": "#cba6f7"
+          },
+          "link_uri": {
+            "color": "#cba6f7"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Everforest Light",
+      "mode": "light",
+      "colors": {
+        "background": "#fdf6e3",
+        "foreground": "#5c6a72",
+        "title_bar.background": "#f4f0d9",
+        "title_bar.border": "#e0dcc7",
+        "border": "#e0dcc7",
+        "input.border": "#e0dcc7",
+        "muted.background": "#f4f0d9",
+        "muted.foreground": "#939f91",
+        "panel.background": "#f4f0d9",
+        "accent.background": "#8da1011f",
+        "accent.foreground": "#5c6a72",
+        "primary.background": "#8da101",
+        "primary.foreground": "#fdf6e3",
+        "ring": "#8da101",
+        "link": "#8da101",
+        "secondary.background": "#f4f0d9",
+        "secondary.foreground": "#5c6a72",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#fdf6e3",
+        "popover.foreground": "#5c6a72",
+        "danger.background": "#f85552",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#8da1011f",
+        "list.active.border": "#8da101"
+      },
+      "highlight": {
+        "editor.background": "#e9e5cc",
+        "editor.foreground": "#5c6a72",
+        "editor.active_line.background": "#f4f0d9",
+        "editor.line_number": "#939f91",
+        "editor.active_line_number": "#5c6a72",
+        "syntax": {
+          "comment": {
+            "color": "#576151"
+          },
+          "keyword": {
+            "color": "#c40b08"
+          },
+          "string": {
+            "color": "#8da101"
+          },
+          "number": {
+            "color": "#a8247f"
+          },
+          "function": {
+            "color": "#35a77c"
+          },
+          "variable": {
+            "color": "#c35709"
+          },
+          "punctuation": {
+            "color": "#5c6a72"
+          },
+          "title": {
+            "color": "#2e7d32"
+          },
+          "type": {
+            "color": "#35a77c"
+          },
+          "constant": {
+            "color": "#a8247f"
+          },
+          "operator": {
+            "color": "#c40b08"
+          },
+          "boolean": {
+            "color": "#a8247f"
+          },
+          "link_text": {
+            "color": "#8da101"
+          },
+          "link_uri": {
+            "color": "#8da101"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Everforest Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#2d353b",
+        "foreground": "#d3c6aa",
+        "title_bar.background": "#343f44",
+        "title_bar.border": "#4f585e",
+        "border": "#4f585e",
+        "input.border": "#4f585e",
+        "muted.background": "#343f44",
+        "muted.foreground": "#859289",
+        "panel.background": "#343f44",
+        "accent.background": "#a7c08026",
+        "accent.foreground": "#d3c6aa",
+        "primary.background": "#a7c080",
+        "primary.foreground": "#2d353b",
+        "ring": "#a7c080",
+        "link": "#a7c080",
+        "secondary.background": "#343f44",
+        "secondary.foreground": "#d3c6aa",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#2d353b",
+        "popover.foreground": "#d3c6aa",
+        "danger.background": "#e67e80",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#a7c08026",
+        "list.active.border": "#a7c080"
+      },
+      "highlight": {
+        "editor.background": "#3c4948",
+        "editor.foreground": "#d3c6aa",
+        "editor.active_line.background": "#343f44",
+        "editor.line_number": "#859289",
+        "editor.active_line_number": "#d3c6aa",
+        "syntax": {
+          "comment": {
+            "color": "#7a8478"
+          },
+          "keyword": {
+            "color": "#e67e80"
+          },
+          "string": {
+            "color": "#a7c080"
+          },
+          "number": {
+            "color": "#d699b6"
+          },
+          "function": {
+            "color": "#83c092"
+          },
+          "variable": {
+            "color": "#e69875"
+          },
+          "punctuation": {
+            "color": "#d3c6aa"
+          },
+          "title": {
+            "color": "#5ee866"
+          },
+          "type": {
+            "color": "#83c092"
+          },
+          "constant": {
+            "color": "#d699b6"
+          },
+          "operator": {
+            "color": "#e67e80"
+          },
+          "boolean": {
+            "color": "#d699b6"
+          },
+          "link_text": {
+            "color": "#a7c080"
+          },
+          "link_uri": {
+            "color": "#a7c080"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Matrix Light",
+      "mode": "light",
+      "colors": {
+        "background": "#ffffff",
+        "foreground": "#0d3818",
+        "title_bar.background": "#f4faf6",
+        "title_bar.border": "#c8e0cf",
+        "border": "#c8e0cf",
+        "input.border": "#c8e0cf",
+        "muted.background": "#f4faf6",
+        "muted.foreground": "#5a8c66",
+        "panel.background": "#f4faf6",
+        "accent.background": "#0a88361f",
+        "accent.foreground": "#0d3818",
+        "primary.background": "#0a8836",
+        "primary.foreground": "#ffffff",
+        "ring": "#0a8836",
+        "link": "#0a8836",
+        "secondary.background": "#f4faf6",
+        "secondary.foreground": "#0d3818",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#ffffff",
+        "popover.foreground": "#0d3818",
+        "danger.background": "#ff3333",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#0a88361f",
+        "list.active.border": "#0a8836"
+      },
+      "highlight": {
+        "editor.background": "#e3f1e8",
+        "editor.foreground": "#0d3818",
+        "editor.active_line.background": "#f4faf6",
+        "editor.line_number": "#5a8c66",
+        "editor.active_line_number": "#0d3818",
+        "syntax": {
+          "comment": {
+            "color": "#4d7a5c"
+          },
+          "keyword": {
+            "color": "#00cc33"
+          },
+          "string": {
+            "color": "#00cc44"
+          },
+          "number": {
+            "color": "#2ca050"
+          },
+          "function": {
+            "color": "#00ff41"
+          },
+          "variable": {
+            "color": "#00cc28"
+          },
+          "punctuation": {
+            "color": "#00cc33"
+          },
+          "title": {
+            "color": "#009231ff"
+          },
+          "type": {
+            "color": "#00ff41"
+          },
+          "constant": {
+            "color": "#2ca050"
+          },
+          "operator": {
+            "color": "#00cc33"
+          },
+          "boolean": {
+            "color": "#2ca050"
+          },
+          "link_text": {
+            "color": "#0a8836"
+          },
+          "link_uri": {
+            "color": "#0a8836"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Matrix Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#000d05",
+        "foreground": "#33ff66",
+        "title_bar.background": "#001a0d",
+        "title_bar.border": "#006622",
+        "border": "#006622",
+        "input.border": "#006622",
+        "muted.background": "#001a0d",
+        "muted.foreground": "#2fb24f",
+        "panel.background": "#001a0d",
+        "accent.background": "#00ff4126",
+        "accent.foreground": "#33ff66",
+        "primary.background": "#00ff41",
+        "primary.foreground": "#000d05",
+        "ring": "#00ff41",
+        "link": "#00ff41",
+        "secondary.background": "#001a0d",
+        "secondary.foreground": "#33ff66",
+        "secondary.hover.background": "#00ff4114",
+        "popover.background": "#000d05",
+        "popover.foreground": "#33ff66",
+        "danger.background": "#ff4444",
+        "scrollbar.thumb.background": "#00ff4138",
+        "list.active.background": "#00ff4126",
+        "list.active.border": "#00ff41"
+      },
+      "highlight": {
+        "editor.background": "#07301a",
+        "editor.foreground": "#33ff66",
+        "editor.active_line.background": "#001a0d",
+        "editor.line_number": "#2fb24f",
+        "editor.active_line_number": "#33ff66",
+        "syntax": {
+          "comment": {
+            "color": "#1a8033"
+          },
+          "keyword": {
+            "color": "#00ff41"
+          },
+          "string": {
+            "color": "#a8ff99"
+          },
+          "number": {
+            "color": "#80ffcc"
+          },
+          "function": {
+            "color": "#66ff99"
+          },
+          "variable": {
+            "color": "#ccffcc"
+          },
+          "punctuation": {
+            "color": "#33ff66"
+          },
+          "title": {
+            "color": "#00ff00"
+          },
+          "type": {
+            "color": "#66ff99"
+          },
+          "constant": {
+            "color": "#80ffcc"
+          },
+          "operator": {
+            "color": "#00ff41"
+          },
+          "boolean": {
+            "color": "#80ffcc"
+          },
+          "link_text": {
+            "color": "#00ff41"
+          },
+          "link_uri": {
+            "color": "#00ff41"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Gruvbox Light",
+      "mode": "light",
+      "colors": {
+        "background": "#fbf1c7",
+        "foreground": "#3c3836",
+        "title_bar.background": "#ebdbb2",
+        "title_bar.border": "#d5c4a1",
+        "border": "#d5c4a1",
+        "input.border": "#d5c4a1",
+        "muted.background": "#ebdbb2",
+        "muted.foreground": "#7c6f64",
+        "panel.background": "#ebdbb2",
+        "accent.background": "#0766781f",
+        "accent.foreground": "#3c3836",
+        "primary.background": "#076678",
+        "primary.foreground": "#fbf1c7",
+        "ring": "#076678",
+        "link": "#076678",
+        "secondary.background": "#ebdbb2",
+        "secondary.foreground": "#3c3836",
+        "secondary.hover.background": "#0000000d",
+        "popover.background": "#fbf1c7",
+        "popover.foreground": "#3c3836",
+        "danger.background": "#cc241d",
+        "scrollbar.thumb.background": "#00000038",
+        "list.active.background": "#0766781f",
+        "list.active.border": "#076678"
+      },
+      "highlight": {
+        "editor.background": "#e8d6a8",
+        "editor.foreground": "#3c3836",
+        "editor.active_line.background": "#ebdbb2",
+        "editor.line_number": "#7c6f64",
+        "editor.active_line_number": "#3c3836",
+        "syntax": {
+          "comment": {
+            "color": "#928374"
+          },
+          "keyword": {
+            "color": "#fb4934"
+          },
+          "string": {
+            "color": "#b8bb26"
+          },
+          "number": {
+            "color": "#d3869b"
+          },
+          "function": {
+            "color": "#fabd2f"
+          },
+          "variable": {
+            "color": "#8ec07c"
+          },
+          "punctuation": {
+            "color": "#ebdbb2"
+          },
+          "title": {
+            "color": "#af3a03"
+          },
+          "type": {
+            "color": "#fabd2f"
+          },
+          "constant": {
+            "color": "#d3869b"
+          },
+          "operator": {
+            "color": "#fb4934"
+          },
+          "boolean": {
+            "color": "#d3869b"
+          },
+          "link_text": {
+            "color": "#076678"
+          },
+          "link_uri": {
+            "color": "#076678"
+          }
+        }
+      }
+    },
+    {
+      "name": "Texodus Gruvbox Dark",
+      "mode": "dark",
+      "colors": {
+        "background": "#282828",
+        "foreground": "#ebdbb2",
+        "title_bar.background": "#3c3836",
+        "title_bar.border": "#504945",
+        "border": "#504945",
+        "input.border": "#504945",
+        "muted.background": "#3c3836",
+        "muted.foreground": "#a89984",
+        "panel.background": "#3c3836",
+        "accent.background": "#83a59826",
+        "accent.foreground": "#ebdbb2",
+        "primary.background": "#83a598",
+        "primary.foreground": "#282828",
+        "ring": "#83a598",
+        "link": "#83a598",
+        "secondary.background": "#3c3836",
+        "secondary.foreground": "#ebdbb2",
+        "secondary.hover.background": "#ffffff0f",
+        "popover.background": "#282828",
+        "popover.foreground": "#ebdbb2",
+        "danger.background": "#fb4934",
+        "scrollbar.thumb.background": "#ffffff38",
+        "list.active.background": "#83a59826",
+        "list.active.border": "#83a598"
+      },
+      "highlight": {
+        "editor.background": "#3b3630",
+        "editor.foreground": "#ebdbb2",
+        "editor.active_line.background": "#3c3836",
+        "editor.line_number": "#a89984",
+        "editor.active_line_number": "#ebdbb2",
+        "syntax": {
+          "comment": {
+            "color": "#928374"
+          },
+          "keyword": {
+            "color": "#fb4934"
+          },
+          "string": {
+            "color": "#b8bb26"
+          },
+          "number": {
+            "color": "#d3869b"
+          },
+          "function": {
+            "color": "#fabd2f"
+          },
+          "variable": {
+            "color": "#8ec07c"
+          },
+          "punctuation": {
+            "color": "#ebdbb2"
+          },
+          "title": {
+            "color": "#fabd2f"
+          },
+          "type": {
+            "color": "#fabd2f"
+          },
+          "constant": {
+            "color": "#d3869b"
+          },
+          "operator": {
+            "color": "#fb4934"
+          },
+          "boolean": {
+            "color": "#d3869b"
+          },
+          "link_text": {
+            "color": "#83a598"
+          },
+          "link_uri": {
+            "color": "#83a598"
+          }
+        }
+      }
+    }
+  ]
+}

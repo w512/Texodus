@@ -1,0 +1,43 @@
+[package]
+name = "texodus-core"
+version = "5.0.0"
+edition = "2024"
+
+[dependencies]
+markdown = "=1.0.0"
+regex = "=1.12.4"
+trash = "=5.4.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+tempfile = "=3.27.0"
+sha2 = "=0.10.9"
+same-file = "=1.0.6"
+unicode-segmentation = "=1.13.3"
+url = "=2.5.8"
+percent-encoding = "=2.3.2"
+
+[workspace]
+
+[lib]
+path = "../../crates/texodus-core/src/lib.rs"
+
+[[test]]
+name = "contract"
+path = "../../crates/texodus-core/tests/contract.rs"
+
+[[example]]
+name = "probe"
+path = "../../crates/texodus-core/examples/probe.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+xattr = "=1.6.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem"] }
+
+[patch.crates-io]
+markdown = { path = "../../vendor/markdown" }

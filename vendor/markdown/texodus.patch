@@ -1,0 +1,193 @@
+--- a/src/util/edit_map.rs
++++ b/src/util/edit_map.rs
+@@ -9,7 +9,7 @@
+ //! through another tokenizer and inject the result.
+ 
+ use crate::event::Event;
+-use alloc::{vec, vec::Vec};
++use alloc::{collections::BTreeMap, vec::Vec};
+ 
+ /// Shift `previous` and `next` links according to `jumps`.
+ ///
+@@ -58,13 +58,15 @@
+ #[derive(Debug)]
+ pub struct EditMap {
+     /// Record of changes.
+-    map: Vec<(usize, usize, Vec<Event>)>,
++    map: BTreeMap<usize, (usize, Vec<Event>)>,
+ }
+ 
+ impl EditMap {
+     /// Create a new edit map.
+     pub fn new() -> EditMap {
+-        EditMap { map: vec![] }
++        EditMap {
++            map: BTreeMap::new(),
++        }
+     }
+     /// Create an edit: a remove and/or add at a certain place.
+     pub fn add(&mut self, index: usize, remove: usize, add: Vec<Event>) {
+@@ -76,73 +78,46 @@
+     }
+     /// Done, change the events.
+     pub fn consume(&mut self, events: &mut Vec<Event>) {
+-        self.map
+-            .sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+-
+         if self.map.is_empty() {
+             return;
+         }
+ 
+-        // Calculate jumps: where items in the current list move to.
++        // One entry per original offset, in source order. Links must be shifted
++        // before moving any events, including those spanning multiple edits.
+         let mut jumps = Vec::with_capacity(self.map.len());
+-        let mut index = 0;
+-        let mut add_acc = 0;
+-        let mut remove_acc = 0;
+-        while index < self.map.len() {
+-            let (at, remove, add) = &self.map[index];
+-            remove_acc += remove;
+-            add_acc += add.len();
+-            jumps.push((*at, remove_acc, add_acc));
+-            index += 1;
++        let (mut removed, mut added) = (0, 0);
++        for (&at, (remove, add)) in &self.map {
++            removed += remove;
++            added += add.len();
++            jumps.push((at, removed, added));
+         }
+-
+         shift_links(events, &jumps);
+ 
+-        let len_before = events.len();
+-        let mut index = self.map.len();
+-        let mut vecs = Vec::with_capacity(index * 2 + 1);
+-        while index > 0 {
+-            index -= 1;
+-            vecs.push(events.split_off(self.map[index].0 + self.map[index].1));
+-            vecs.push(self.map[index].2.split_off(0));
+-            events.truncate(self.map[index].0);
++        let mut output = Vec::with_capacity(events.len() + added - removed);
++        let mut input = events.drain(..);
++        let mut cursor = 0;
++        for (at, (remove, mut add)) in core::mem::take(&mut self.map) {
++            output.extend(input.by_ref().take(at - cursor));
++            if remove > 0 {
++                input.nth(remove - 1);
++            }
++            output.append(&mut add);
++            cursor = at + remove;
+         }
+-        vecs.push(events.split_off(0));
+-
+-        events.reserve(len_before + add_acc - remove_acc);
+-
+-        while let Some(mut slice) = vecs.pop() {
+-            events.append(&mut slice);
+-        }
+-
+-        self.map.truncate(0);
++        output.extend(input);
++        *events = output;
+     }
+ }
+ 
+ /// Create an edit.
+ fn add_impl(edit_map: &mut EditMap, at: usize, remove: usize, mut add: Vec<Event>, before: bool) {
+-    let mut index = 0;
+-
+     if remove == 0 && add.is_empty() {
+         return;
+     }
+-
+-    while index < edit_map.map.len() {
+-        if edit_map.map[index].0 == at {
+-            edit_map.map[index].1 += remove;
+-
+-            if before {
+-                add.append(&mut edit_map.map[index].2);
+-                edit_map.map[index].2 = add;
+-            } else {
+-                edit_map.map[index].2.append(&mut add);
+-            }
+-
+-            return;
+-        }
+-
+-        index += 1;
++    let (count, items) = edit_map.map.entry(at).or_default();
++    *count += remove;
++    if before || items.is_empty() {
++        core::mem::swap(items, &mut add);
+     }
+-
+-    edit_map.map.push((at, remove, add));
++    items.append(&mut add);
+ }
+--- a/src/event.rs
++++ b/src/event.rs
+@@ -3566,5 +3566,5 @@
+     /// Place where this happens.
+     pub point: Point,
+     /// Link to another event.
+-    pub link: Option<Link>,
++    pub link: Option<alloc::boxed::Box<Link>>,
+ }
+--- a/src/tokenizer.rs
++++ b/src/tokenizer.rs
+@@ -683,7 +683,7 @@
+         kind: Kind::Enter,
+         name,
+         point,
+-        link,
++        link: link.map(alloc::boxed::Box::new),
+     });
+ }
+ 
+--- a/src/construct/heading_setext.rs
++++ b/src/construct/heading_setext.rs
+@@ -233,11 +233,11 @@
+                 // Move new data (was line ending) back to include whole line,
+                 // and link data together.
+                 tokenizer.events[exit + 1].point = tokenizer.events[enter].point.clone();
+-                tokenizer.events[exit + 1].link = Some(Link {
++                tokenizer.events[exit + 1].link = Some(alloc::boxed::Box::new(Link {
+                     previous: None,
+                     next: Some(exit + 4),
+                     content: Content::Text,
+-                });
++                }));
+                 tokenizer.events[exit + 4].link.as_mut().unwrap().previous = Some(exit + 1);
+                 // Remove *including* HeadingSetextUnderline:Exit, until the line ending.
+                 tokenizer.map.add(enter + 1, exit - enter, vec![]);
+@@ -256,11 +256,11 @@
+                             name: Name::Data,
+                             kind: Kind::Enter,
+                             point: tokenizer.events[enter].point.clone(),
+-                            link: Some(Link {
++                            link: Some(alloc::boxed::Box::new(Link {
+                                 previous: None,
+                                 next: None,
+                                 content: Content::Text,
+-                            }),
++                            })),
+                         },
+                         Event {
+                             name: Name::Data,
+--- a/src/construct/gfm_table.rs
++++ b/src/construct/gfm_table.rs
+@@ -966,11 +966,11 @@
+         debug_assert_ne!(range.3, 0);
+ 
+         if !in_delimiter_row {
+-            tokenizer.events[range.2].link = Some(Link {
++            tokenizer.events[range.2].link = Some(alloc::boxed::Box::new(Link {
+                 previous: None,
+                 next: None,
+                 content: Content::Text,
+-            });
++            }));
+ 
+             // To do: positional info of the remaining `data` nodes likely have
+             // to be fixed.

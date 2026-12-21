@@ -1,0 +1,1736 @@
+--- a/crates/ui/src/history.rs
++++ b/crates/ui/src/history.rs
+@@ -1,5 +1,5 @@
++use instant::{Duration, Instant};
+ use std::fmt::Debug;
+-use instant::{Duration, Instant};
+ 
+ /// A HistoryItem represents a single change in the history.
+ /// It must implement Clone and PartialEq to be used in the History.
+@@ -68,6 +68,13 @@
+         self
+     }
+ 
++    /// Finish an explicit edit transaction without merging adjacent typing.
++    pub fn checkpoint(&mut self) {
++        self.grouping = false;
++        self.version += 1;
++        self.last_changed_at = Instant::now();
++    }
++
+     /// Start grouping changes, this will prevent the version from being incremented until `end_grouping` is called.
+     pub fn start_grouping(&mut self) {
+         self.grouping = true;
+--- a/crates/ui/src/input/state.rs
++++ b/crates/ui/src/input/state.rs
+@@ -122,6 +122,7 @@
+ #[derive(Clone)]
+ pub enum InputEvent {
+     Change,
++    Scroll,
+     PressEnter { secondary: bool, shift: bool },
+     Focus,
+     Blur,
+@@ -336,8 +337,16 @@
+     }
+ }
+ 
++/// A transformation of committed, single-character text. Byte offsets refer to the document.
++pub struct TypingEdit {
++    pub range: Range<usize>,
++    pub text: String,
++    pub selection: Range<usize>,
++}
++
+ /// InputState to keep editing state of the [`super::Input`].
+ pub struct InputState {
++    typing_transform: Option<Rc<dyn Fn(&Rope, Range<usize>, &str) -> Option<TypingEdit>>>,
+     pub(super) focus_handle: FocusHandle,
+     pub(super) mode: InputMode,
+     pub(super) text: Rope,
+@@ -467,14 +476,14 @@
+             cx.observe(&blink_cursor, |_, _, cx| cx.notify()),
+             // Blink the cursor when the window is active, pause when it's not.
+             cx.observe_window_activation(window, |input, window, cx| {
+-                if window.is_window_active() {
+-                    let focus_handle = input.focus_handle.clone();
+-                    if focus_handle.is_focused(window) {
+-                        input.blink_cursor.update(cx, |blink_cursor, cx| {
+-                            blink_cursor.start(cx);
+-                        });
++                let active = window.is_window_active() && input.focus_handle.is_focused(window);
++                input.blink_cursor.update(cx, |cursor, cx| {
++                    if active {
++                        cursor.start(cx)
++                    } else {
++                        cursor.stop(cx)
+                     }
+-                }
++                });
+             }),
+             cx.on_focus(&focus_handle, window, Self::on_focus),
+             cx.on_blur(&focus_handle, window, Self::on_blur),
+@@ -488,6 +497,7 @@
+             display_map: DisplayMap::new(text_style.font(), window.rem_size(), None),
+             blink_cursor,
+             history,
++            typing_transform: None,
+             selected_range: Selection::default(),
+             search_panel: None,
+             searchable: false,
+@@ -994,7 +1004,55 @@
+     pub fn cursor_surrounding_lines(mut self, lines: Option<usize>) -> Self {
+         self.cursor_surrounding_lines = lines;
+         self
++    }
++
++    /// Transform committed single-character text before insertion. IME composition is excluded.
++    pub fn typing_transform(
++        mut self,
++        transform: impl Fn(&Rope, Range<usize>, &str) -> Option<TypingEdit> + 'static,
++    ) -> Self {
++        self.typing_transform = Some(Rc::new(transform));
++        self
++    }
++    /// Set a byte selection without changing text or history.
++    pub fn set_selection(
++        &mut self,
++        range: Range<usize>,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let start = self
++            .text
++            .clip_offset(range.start.min(self.text.len()), Bias::Left);
++        let end = self
++            .text
++            .clip_offset(range.end.min(self.text.len()), Bias::Right);
++        self.selection_reversed = false;
++        self.selected_range = (start.min(end)..start.max(end)).into();
++        self.update_preferred_column();
++        self.focus(window, cx);
++        cx.notify();
+     }
++    /// Apply one explicit edit as one isolated undo transaction.
++    pub fn replace_transaction(
++        &mut self,
++        range: Range<usize>,
++        text: &str,
++        selection: Range<usize>,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if self.disabled || self.ime_marked_range.is_some() {
++            return;
++        }
++        self.history.checkpoint();
++        if self.text.slice(range.clone()).to_string() != text {
++            let range = self.range_to_utf16(&range);
++            self.replace_text_in_range(Some(range), text, window, cx);
++        }
++        self.history.checkpoint();
++        self.set_selection(selection, window, cx);
++    }
+ 
+     /// Update [`Self::cursor_surrounding_lines`] after construction.
+     pub fn set_cursor_surrounding_lines(
+@@ -1212,7 +1270,11 @@
+     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+         self.focus_handle.focus(window, cx);
+         self.blink_cursor.update(cx, |cursor, cx| {
+-            cursor.start(cx);
++            if window.is_window_active() {
++                cursor.start(cx)
++            } else {
++                cursor.stop(cx)
++            }
+         });
+     }
+ 
+@@ -1820,7 +1882,9 @@
+         }
+     }
+ 
+-    pub(super) fn on_scroll_wheel(
++    /// Handle wheel input from surrounding editor margins using the same
++    /// line height, scroll limits and notifications as the input itself.
++    pub fn on_scroll_wheel(
+         &mut self,
+         event: &ScrollWheelEvent,
+         window: &mut Window,
+@@ -1838,6 +1902,7 @@
+ 
+         // Only stop propagation if the offset actually changed
+         if self.scroll_handle.offset() != old_offset {
++            cx.emit(InputEvent::Scroll);
+             cx.stop_propagation();
+         }
+ 
+@@ -2026,7 +2091,7 @@
+             .push(Change::new(range, &old_text, new_range, new_text));
+     }
+ 
+-    pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
++    pub fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+         self.history.ignore = true;
+         if let Some(changes) = self.history.undo() {
+             for change in changes {
+@@ -2037,7 +2102,7 @@
+         self.history.ignore = false;
+     }
+ 
+-    pub(super) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
++    pub fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+         self.history.ignore = true;
+         if let Some(changes) = self.history.redo() {
+             for change in changes {
+@@ -2073,6 +2138,39 @@
+         self.scroll_handle.offset()
+     }
+ 
++    /// Current source row at the viewport top, derived from the actual scroll offset.
++    /// Unlike visible_row_range this does not wait for a subsequent layout frame.
++    pub fn scroll_top_row(&self) -> Option<usize> {
++        let height = self.last_layout.as_ref()?.line_height;
++        if height <= gpui::px(0.) {
++            return None;
++        }
++        let mut visual = (-f32::from(self.scroll_offset().y) / f32::from(height)).max(0.);
++        for (row, _) in self.display_map.lines().iter().enumerate() {
++            let count = self.display_map.visible_wrap_row_count_for_buffer_line(row) as f32;
++            if visual < count {
++                return Some(row);
++            }
++            visual -= count;
++        }
++        Some(self.display_map.lines().len().saturating_sub(1))
++    }
++
++    /// Align a source byte with the viewport top without moving the caret or selection.
++    pub fn reveal_byte_at_top(&mut self, offset: usize, cx: &mut Context<Self>) {
++        let Some(layout) = &self.last_layout else {
++            return;
++        };
++        let row = self.text.offset_to_point(offset.min(self.text.len())).row;
++        let y = (0..row)
++            .map(|row| self.display_map.visible_wrap_row_count_for_buffer_line(row))
++            .sum::<usize>();
++        self.set_scroll_offset(
++            gpui::point(self.scroll_offset().x, -layout.line_height * y),
++            cx,
++        );
++    }
++
+     /// Set scroll offset of the editor viewport.
+     ///
+     /// The offset will be clamped to the valid range, and applied after the next layout.
+@@ -2294,9 +2392,13 @@
+             && window.is_window_active()
+     }
+ 
+-    fn on_focus(&mut self, _: &mut Window, cx: &mut Context<Self>) {
++    fn on_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         self.blink_cursor.update(cx, |cursor, cx| {
+-            cursor.start(cx);
++            if window.is_window_active() {
++                cursor.start(cx)
++            } else {
++                cursor.stop(cx)
++            }
+         });
+         cx.emit(InputEvent::Focus);
+     }
+@@ -2771,6 +2873,19 @@
+     ) {
+         if self.disabled {
+             return;
++        }
++
++        if range_utf16.is_none()
++            && self.ime_marked_range.is_none()
++            && self.emit_events
++            && new_text.chars().count() == 1
++        {
++            if let Some(transform) = self.typing_transform.clone() {
++                if let Some(edit) = transform(&self.text, self.selected_range.into(), new_text) {
++                    self.replace_transaction(edit.range, &edit.text, edit.selection, window, cx);
++                    return;
++                }
++            }
+         }
+ 
+         if self.blink_cursor.read(cx).visible() {
+--- a/crates/ui/src/input/blink_cursor.rs
++++ b/crates/ui/src/input/blink_cursor.rs
+@@ -1,95 +1,132 @@
++use gpui::{Context, Pixels, Task, px};
+ use instant::Duration;
+-use gpui::{Context, Pixels, Task, px};
+ 
+ static INTERVAL: Duration = Duration::from_millis(500);
+ static PAUSE_DELAY: Duration = Duration::from_millis(300);
+ 
+-// On Windows, Linux, we should use integer to avoid blurry cursor.
+ #[cfg(not(target_os = "macos"))]
+ pub(super) const CURSOR_WIDTH: Pixels = px(2.);
+ #[cfg(target_os = "macos")]
+ pub(super) const CURSOR_WIDTH: Pixels = px(1.5);
+ 
+-/// To manage the Input cursor blinking.
+-///
+-/// It will start blinking with a interval of 500ms.
+-/// Every loop will notify the view to update the `visible`, and Input will observe this update to touch repaint.
+-///
+-/// The input painter will check if this in visible state, then it will draw the cursor.
++/// A focused, active input owns one blink timer. Inactive inputs own none.
+ pub(crate) struct BlinkCursor {
+     visible: bool,
+     paused: bool,
++    running: bool,
+     epoch: usize,
+-
+     _task: Task<()>,
+ }
+-
+ impl BlinkCursor {
+     pub fn new() -> Self {
+         Self {
+             visible: false,
+             paused: false,
++            running: false,
+             epoch: 0,
+             _task: Task::ready(()),
+         }
+     }
+-
+-    /// Start the blinking
+     pub fn start(&mut self, cx: &mut Context<Self>) {
+-        self.blink(self.epoch, cx);
++        if self.running {
++            return;
++        }
++        self.running = true;
++        self.paused = false;
++        self.visible = true;
++        self.epoch = self.epoch.wrapping_add(1);
++        cx.notify();
++        self.schedule(INTERVAL, cx);
+     }
+-
+     pub fn stop(&mut self, cx: &mut Context<Self>) {
+-        self.epoch = 0;
++        if !self.running && !self.paused && !self.visible {
++            return;
++        }
++        self.running = false;
++        self.paused = false;
++        self.visible = false;
++        self.epoch = self.epoch.wrapping_add(1);
++        self._task = Task::ready(());
+         cx.notify();
+     }
+-
+-    fn next_epoch(&mut self) -> usize {
+-        self.epoch += 1;
+-        self.epoch
++    fn schedule(&mut self, delay: Duration, cx: &mut Context<Self>) {
++        let epoch = self.epoch;
++        self._task = cx.spawn(async move |this, cx| {
++            cx.background_executor().timer(delay).await;
++            _ = this.update(cx, |cursor, cx| {
++                if !cursor.running || cursor.epoch != epoch {
++                    return;
++                }
++                cursor.paused = false;
++                cursor.visible = !cursor.visible;
++                cx.notify();
++                cursor.schedule(INTERVAL, cx);
++            });
++        });
+     }
+-
+-    fn blink(&mut self, epoch: usize, cx: &mut Context<Self>) {
+-        if self.paused || epoch != self.epoch {
+-            self.visible = true;
++    pub fn visible(&self) -> bool {
++        self.paused || self.visible
++    }
++    pub fn pause(&mut self, cx: &mut Context<Self>) {
++        // Programmatic edits in an inactive input cannot restart its blink loop.
++        if !self.running {
+             return;
+         }
+-
+-        self.visible = !self.visible;
+-        cx.notify();
+-
+-        // Schedule the next blink
+-        let epoch = self.next_epoch();
+-        self._task = cx.spawn(async move |this, cx| {
+-            cx.background_executor().timer(INTERVAL).await;
+-            if let Some(this) = this.upgrade() {
+-                this.update(cx, |this, cx| this.blink(epoch, cx));
+-            }
+-        });
+-    }
+-
+-    pub fn visible(&self) -> bool {
+-        // Keep showing the cursor if paused
+-        self.paused || self.visible
+-    }
+-
+-    /// Pause the blinking, and delay 500ms to resume the blinking.
+-    pub fn pause(&mut self, cx: &mut Context<Self>) {
+         self.paused = true;
+         self.visible = true;
++        self.epoch = self.epoch.wrapping_add(1);
+         cx.notify();
+-
+-        // delay 500ms to start the blinking
+-        let epoch = self.next_epoch();
+-        self._task = cx.spawn(async move |this, cx| {
+-            cx.background_executor().timer(PAUSE_DELAY).await;
+-
+-            if let Some(this) = this.upgrade() {
+-                this.update(cx, |this, cx| {
+-                    this.paused = false;
+-                    this.blink(epoch, cx);
+-                });
+-            }
+-        });
++        self.schedule(PAUSE_DELAY, cx);
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use gpui::{AppContext as _, TestAppContext};
++
++    #[gpui::test]
++    fn stopped_and_paused_timers_cannot_restart_and_focus_can_resume(cx: &mut TestAppContext) {
++        let cursor = cx.new(|_| BlinkCursor::new());
++        cursor.update(cx, |cursor, cx| cursor.start(cx));
++        cx.run_until_parked();
++        let epoch = cursor.read_with(cx, |v, _| v.epoch);
++        cursor.update(cx, |cursor, cx| cursor.start(cx));
++        assert_eq!(
++            cursor.read_with(cx, |v, _| v.epoch),
++            epoch,
++            "repeated focus must not restart a running timer"
++        );
++        cx.background_executor
++            .advance_clock(Duration::from_millis(500));
++        cx.run_until_parked();
++        assert!(!cursor.read_with(cx, |v, _| v.visible()));
++        cursor.update(cx, |cursor, cx| cursor.pause(cx));
++        cursor.update(cx, |cursor, cx| cursor.stop(cx));
++        let stopped = cursor.read_with(cx, |v, _| v.epoch);
++        cx.background_executor.advance_clock(Duration::from_secs(3));
++        cx.run_until_parked();
++        assert!(
++            !cursor.read_with(cx, |v, _| v.running) && !cursor.read_with(cx, |v, _| v.visible())
++        );
++        assert_eq!(cursor.read_with(cx, |v, _| v.epoch), stopped);
++        cursor.update(cx, |cursor, cx| cursor.pause(cx));
++        cx.background_executor.advance_clock(Duration::from_secs(2));
++        cx.run_until_parked();
++        assert!(
++            !cursor.read_with(cx, |v, _| v.visible()),
++            "programmatic edits cannot wake an inactive input"
++        );
++        cursor.update(cx, |cursor, cx| cursor.start(cx));
++        assert!(cursor.read_with(cx, |v, _| v.visible()));
++        cx.run_until_parked();
++        cx.background_executor
++            .advance_clock(Duration::from_millis(500));
++        cx.run_until_parked();
++        assert!(
++            !cursor.read_with(cx, |v, _| v.visible()),
++            "reactivation must resume blinking"
++        );
++        cursor.update(cx, |cursor, cx| cursor.stop(cx));
++    }
++}
+--- a/crates/ui/src/text/mod.rs
++++ b/crates/ui/src/text/mod.rs
+@@ -101,3 +101,46 @@
+         }
+     }
+ }
++
++/// Optional application link routing, including document-local anchors.
++pub struct LinkHandler(pub std::rc::Rc<dyn Fn(&str, &mut gpui::Window, &mut gpui::App) -> bool>);
++impl gpui::Global for LinkHandler {}
++pub(crate) fn open_link(url: &str, window: &mut gpui::Window, cx: &mut gpui::App) {
++    let handler = cx.try_global::<LinkHandler>().map(|h| h.0.clone());
++    if handler.is_some_and(|h| h(url, window, cx)) {
++        return;
++    }
++    cx.open_url(url);
++}
++
++/// Task callback: the ListItem's starting byte offset and its current checked value.
++pub type TaskHandlerFn = dyn Fn(usize, bool, &mut Window, &mut App) + Send + Sync;
++/// Applications may resolve every Markdown image to validated, local image bytes.
++pub struct ImageHandler(
++    pub std::sync::Arc<dyn Fn(&str, &App) -> Option<std::sync::Arc<gpui::Image>> + Send + Sync>,
++);
++impl gpui::Global for ImageHandler {}
++pub(crate) fn image_source(url: &gpui::SharedUri, cx: &App) -> gpui::ImageSource {
++    if let Some(handler) = cx.try_global::<ImageHandler>() {
++        return handler.0(url.as_ref(), cx)
++            .unwrap_or_else(|| {
++                std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, Vec::new()))
++            })
++            .into();
++    }
++    url.clone().into()
++}
++
++/// Intrinsic size and distance from the top to the baseline, in font ems.
++#[derive(Clone, Copy, Debug)]
++pub struct InlineImageMetrics {
++    pub width: f32,
++    pub height: f32,
++    pub baseline: f32,
++}
++pub struct InlineImageMetricsHandler(pub fn(&str, &App) -> Option<InlineImageMetrics>);
++impl gpui::Global for InlineImageMetricsHandler {}
++fn inline_metrics(url: &gpui::SharedUri, cx: &App) -> Option<InlineImageMetrics> {
++    cx.try_global::<InlineImageMetricsHandler>()
++        .and_then(|h| (h.0)(url.as_ref(), cx))
++}
+--- a/crates/ui/src/text/inline.rs
++++ b/crates/ui/src/text/inline.rs
+@@ -97,6 +97,24 @@
+         });
+     }
+ 
++    /// At a soft wrap GPUI places the shared caret at the end of the
++    /// preceding row. For a character's leading edge use the following row,
++    /// while a selection ending at this offset retains the upstream caret.
++    fn character_bounds(layout: &TextLayout, offset: usize, c: char) -> Option<Bounds<Pixels>> {
++        let mut pos = layout.position_for_index(offset)?;
++        let height = layout.line_height();
++        let mut width = height.half();
++        if let Some(next) = layout.position_for_index(offset + c.len_utf8()) {
++            if next.y > pos.y && c != '\n' {
++                pos = point(layout.bounds().left(), next.y);
++            }
++            if next.y == pos.y {
++                width = next.x - pos.x;
++            }
++        }
++        Some(Bounds::new(pos, gpui::size(width, height)))
++    }
++
+     fn layout_selections(
+         &self,
+         text_layout: &TextLayout,
+@@ -137,37 +155,19 @@
+         else {
+             return (is_selectable, false, None);
+         };
+-        let line_height = window.line_height();
+         let mask_bounds = window.content_mask().bounds;
+-
+-        // Use for debug selection bounds
+-        // self.paint_selected_bounds(Bounds::from_corners(selection_start, selection_end), window, cx);
+-
+         let mut selection: Option<Selection> = None;
+-        let mut offset = 0;
+-        let mut chars = self.text.chars().peekable();
+-        while let Some(c) = chars.next() {
+-            let Some(pos) = text_layout.position_for_index(offset) else {
+-                offset += c.len_utf8();
++        for (offset, c) in self.text.char_indices() {
++            let Some(cell) = Self::character_bounds(text_layout, offset, c) else {
+                 continue;
+             };
+-
+-            let next_offset = offset + c.len_utf8();
+-            let mut char_width = line_height.half();
+-            if let Some(next_pos) = text_layout.position_for_index(next_offset) {
+-                if next_pos.y == pos.y {
+-                    char_width = next_pos.x - pos.x;
+-                }
+-            }
+-
+-            let char_center = point(pos.x + char_width.half(), pos.y + line_height.half());
+-            if mask_bounds.contains(&char_center)
++            if mask_bounds.contains(&cell.center())
+                 && point_in_text_selection(
+-                    pos,
+-                    char_width,
++                    cell.origin,
++                    cell.size.width,
+                     selection_start,
+                     selection_end,
+-                    line_height,
++                    cell.size.height,
+                 )
+             {
+                 if selection.is_none() {
+@@ -175,11 +175,9 @@
+                 }
+ 
+                 if let Some(selection) = selection.as_mut() {
+-                    selection.end = next_offset;
++                    selection.end = offset + c.len_utf8();
+                 }
+             }
+-
+-            offset = next_offset;
+         }
+ 
+         (true, true, selection)
+@@ -188,30 +186,17 @@
+     fn text_line_bounds(
+         &self,
+         text_layout: &TextLayout,
+-        line_height: Pixels,
+         mask_bounds: Bounds<Pixels>,
+     ) -> Vec<Bounds<Pixels>> {
+         let mut line_bounds = Vec::new();
+         let mut current_line_y = None;
+         let mut current_bounds: Option<Bounds<Pixels>> = None;
+-        let mut offset = 0;
+-
+-        for c in self.text.chars() {
+-            let next_offset = offset + c.len_utf8();
+-            let Some(pos) = text_layout.position_for_index(offset) else {
+-                offset = next_offset;
++        for (offset, c) in self.text.char_indices() {
++            let Some(cell) = Self::character_bounds(text_layout, offset, c) else {
+                 continue;
+             };
+-
+-            let mut char_width = line_height.half();
+-            if let Some(next_pos) = text_layout.position_for_index(next_offset) {
+-                if next_pos.y == pos.y {
+-                    char_width = next_pos.x - pos.x;
+-                }
+-            }
+-
+-            let bounds = Bounds::from_corners(pos, point(pos.x + char_width, pos.y + line_height))
+-                .intersect(&mask_bounds);
++            let pos = cell.origin;
++            let bounds = cell.intersect(&mask_bounds);
+             if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                 if current_line_y == Some(pos.y) {
+                     if let Some(current) = current_bounds.as_mut() {
+@@ -225,8 +210,6 @@
+                     current_bounds = Some(bounds);
+                 }
+             }
+-
+-            offset = next_offset;
+         }
+ 
+         if let Some(current) = current_bounds {
+@@ -238,6 +221,7 @@
+ 
+     /// Paint the selection background.
+     fn paint_selection(
++        &self,
+         selection: &Selection,
+         text_layout: &TextLayout,
+         bounds: &Bounds<Pixels>,
+@@ -249,7 +233,13 @@
+         if end < start {
+             std::mem::swap(&mut start, &mut end);
+         }
+-        let Some(start_position) = text_layout.position_for_index(start) else {
++        let Some(start_position) = self
++            .text
++            .get(start..)
++            .and_then(|text| text.chars().next())
++            .and_then(|c| Self::character_bounds(text_layout, start, c))
++            .map(|cell| cell.origin)
++        else {
+             return;
+         };
+         let Some(end_position) = text_layout.position_for_index(end) else {
+@@ -398,8 +388,38 @@
+             .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
+ 
+         // layout selections
+-        let (is_selectable, is_selection, selection) =
+-            self.layout_selections(&text_layout, &bounds, window, cx);
++        use super::window_selection::SelectionPass;
++        let replay = GlobalState::global(cx).text_view_state().and_then(|view| {
++            let mut pass = view.read(cx).selection_pass.borrow_mut();
++            if matches!(*pass, SelectionPass::All) {
++                return Some(Some((0..self.text.len()).into()));
++            }
++            if matches!(*pass, SelectionPass::Skip) {
++                return Some(None);
++            }
++            if let SelectionPass::Replay(ranges, index) = &mut *pass {
++                let range = ranges
++                    .get(*index)
++                    .copied()
++                    .flatten()
++                    .filter(|s| self.text.get(s.start..s.end).is_some());
++                *index += 1;
++                return Some(range);
++            }
++            None
++        });
++        let (is_selectable, is_selection, selection) = if let Some(range) = replay {
++            (true, true, range)
++        } else {
++            let result = self.layout_selections(&text_layout, &bounds, window, cx);
++            if let Some(view) = GlobalState::global(cx).text_view_state()
++                && let SelectionPass::Record(ranges) =
++                    &mut *view.read(cx).selection_pass.borrow_mut()
++            {
++                ranges.push(result.2);
++            }
++            result
++        };
+ 
+         state.selection = selection;
+ 
+@@ -414,16 +434,12 @@
+         }
+ 
+         if let Some(selection) = &state.selection {
+-            Self::paint_selection(selection, &text_layout, &bounds, window, cx);
++            self.paint_selection(selection, &text_layout, &bounds, window, cx);
+         }
+ 
+         if is_selectable {
+             if let Some(text_view_state) = GlobalState::global(cx).text_view_state().cloned() {
+-                let text_bounds = self.text_line_bounds(
+-                    &text_layout,
+-                    text_layout.line_height(),
+-                    window.content_mask().bounds,
+-                );
++                let text_bounds = self.text_line_bounds(&text_layout, window.content_mask().bounds);
+                 crate::Root::register_selectable_text_inline(
+                     &text_view_state,
+                     text_bounds,
+@@ -522,7 +538,7 @@
+                     {
+                         window.end_text_selection(cx);
+                         cx.stop_propagation();
+-                        cx.open_url(&link.url);
++                        crate::text::open_link(&link.url, window, cx);
+                     }
+                 }
+             });
+--- a/crates/ui/src/text/inline_flow.rs
++++ b/crates/ui/src/text/inline_flow.rs
+@@ -84,6 +84,7 @@
+ }
+ 
+ struct LineFragmentLayout {
++    baseline: Pixels,
+     item_ix: usize,
+     kind: LineFragmentKind,
+     size: Size<Pixels>,
+@@ -113,8 +114,9 @@
+         link: &Option<LinkMark>,
+         title: &str,
+         size: Size<Pixels>,
++        cx: &App,
+     ) -> AnyElement {
+-        img(url.clone())
++        img(super::image_source(url, cx))
+             .id(ix)
+             .object_fit(ObjectFit::Contain)
+             .max_w(relative(1.))
+@@ -127,7 +129,7 @@
+                     .on_click(move |_, window, cx| {
+                         window.end_text_selection(cx);
+                         cx.stop_propagation();
+-                        cx.open_url(&link.url);
++                        crate::text::open_link(&link.url, window, cx);
+                     })
+             })
+             .into_any_element()
+@@ -164,20 +166,29 @@
+         let measure_items = self.items.iter().map(MeasureItem::from).collect::<Vec<_>>();
+         let line_height = window.line_height();
+         let rem_size = window.rem_size();
++        let text_style = window.text_style();
++        let font_size = text_style.font_size.to_pixels(rem_size);
++        let mut baselines = vec![None; measure_items.len()];
+         let image_sizes = measure_items
+             .iter()
+             .enumerate()
+             .map(|(ix, item)| match item {
+-                MeasureItem::Image { url, width, height } => Some(measure_image_size(
+-                    ix,
+-                    url,
+-                    *width,
+-                    *height,
+-                    line_height,
+-                    rem_size,
+-                    window,
+-                    cx,
+-                )),
++                MeasureItem::Image { url, width, height } => {
++                    if let Some(metrics) = super::inline_metrics(url, cx) {
++                        baselines[ix] = Some(font_size * metrics.baseline);
++                        return Some(size(font_size * metrics.width, font_size * metrics.height));
++                    }
++                    Some(measure_image_size(
++                        ix,
++                        url,
++                        *width,
++                        *height,
++                        line_height,
++                        rem_size,
++                        window,
++                        cx,
++                    ))
++                }
+                 MeasureItem::Text { .. } => None,
+             })
+             .collect::<Vec<_>>();
+@@ -186,7 +197,6 @@
+ 
+         let layout_id = window.request_measured_layout(Default::default(), {
+             move |known_dimensions, available_space, window, _cx| {
+-                let text_style = window.text_style();
+                 let wrap_width = if text_style.white_space == WhiteSpace::Normal {
+                     known_dimensions.width.or(match available_space.width {
+                         AvailableSpace::Definite(width) => Some(width),
+@@ -198,6 +208,7 @@
+                 let layout = layout_flow(
+                     &measure_items,
+                     &image_sizes,
++                    &baselines,
+                     &text_style,
+                     wrap_width,
+                     window,
+@@ -284,6 +295,7 @@
+                         link,
+                         title.as_str(),
+                         fragment_size,
++                        cx,
+                     );
+                     element.prepaint_as_root(
+                         bounds.origin + origin,
+@@ -355,12 +367,13 @@
+ fn layout_flow(
+     items: &[MeasureItem],
+     image_sizes: &[Option<Size<Pixels>>],
++    baselines: &[Option<Pixels>],
+     text_style: &TextStyle,
+     wrap_width: Option<Pixels>,
+     window: &mut Window,
+ ) -> InlineFlowLayout {
+-    let line_height = window.line_height();
+     let rem_size = window.rem_size();
++    let line_height = window.pixel_snap(text_style.line_height_in_pixels(rem_size));
+     let total_len = items.iter().map(MeasureItem::len).sum::<usize>();
+     if total_len == 0 {
+         return InlineFlowLayout::default();
+@@ -372,10 +385,17 @@
+     let mut max_width = Pixels::ZERO;
+     let mut y = Pixels::ZERO;
+ 
++    let system = window.text_system();
++    let text_baseline = system.baseline_offset(
++        system.resolve_font(&text_style.font()),
++        font_size,
++        line_height,
++    );
+     for line_range in line_ranges {
+         let mut line_fragments = Vec::new();
+         let mut line_width = Pixels::ZERO;
+-        let mut actual_line_height = line_height;
++        let mut above = text_baseline;
++        let mut below = line_height - text_baseline;
+         let mut item_start = 0;
+ 
+         for (item_ix, item) in items.iter().enumerate() {
+@@ -407,10 +427,16 @@
+                         });
+                         let runs = runs_for_highlights(&subtext, text_style, highlights.clone());
+                         let shaped_line = shape_line(subtext.clone(), font_size, &runs, window);
++                        // Use the same shaped font metrics as GPUI's text paint path.
++                        let baseline =
++                            (line_height + shaped_line.ascent - shaped_line.descent) / 2.;
++                        above = above.max(baseline);
++                        below = below.max(line_height - baseline);
+                         let width = shaped_line.width();
+                         line_width += width;
+                         line_fragments.push(LineFragmentLayout {
+                             item_ix,
++                            baseline,
+                             kind: LineFragmentKind::Text {
+                                 text: subtext,
+                                 links,
+@@ -426,9 +452,21 @@
+                         let size = image_sizes[item_ix]
+                             .expect("image size should be measured before layout");
+                         line_width += size.width;
+-                        actual_line_height = actual_line_height.max(size.height);
++                        if let Some(baseline) = baselines[item_ix] {
++                            // Reserve a little breathing room for tall fractions and scripts.
++                            let gap = font_size * 0.1;
++                            above = above.max(baseline + gap);
++                            below = below.max(size.height - baseline + gap);
++                        } else {
++                            let extra = (size.height - line_height).max(Pixels::ZERO) / 2.;
++                            above = above.max(text_baseline + extra);
++                            below = below.max(line_height - text_baseline + extra);
++                        }
+                         line_fragments.push(LineFragmentLayout {
+                             item_ix,
++                            baseline: baselines[item_ix].unwrap_or_else(|| {
++                                text_baseline + (size.height - line_height) / 2.
++                            }),
+                             kind: LineFragmentKind::Image,
+                             size,
+                             source_range: 0..IMAGE_LEN,
+@@ -440,9 +478,10 @@
+             item_start = item_end;
+         }
+ 
++        let actual_line_height = above + below;
+         let mut x = Pixels::ZERO;
+         for fragment in line_fragments {
+-            let origin = point(x, y + (actual_line_height - fragment.size.height) / 2.);
++            let origin = point(x, y + above - fragment.baseline);
+             let positioned = match fragment.kind {
+                 LineFragmentKind::Text {
+                     text,
+@@ -484,45 +523,55 @@
+     wrap_width: Option<Pixels>,
+     window: &mut Window,
+ ) -> Vec<Range<usize>> {
+-    let total_len = items.iter().map(MeasureItem::len).sum::<usize>();
+-    let Some(wrap_width) = wrap_width else {
+-        return std::iter::once(0..total_len).collect();
+-    };
+-    let rem_size = window.rem_size();
+-
+-    let wrap_fragments = items
+-        .iter()
+-        .enumerate()
+-        .map(|(ix, item)| match item {
+-            MeasureItem::Text { text, .. } => WrapLineFragment::text(text),
+-            MeasureItem::Image { .. } => WrapLineFragment::element(
+-                image_sizes[ix]
+-                    .expect("image size should be measured before wrapping")
+-                    .width,
+-                IMAGE_LEN,
+-            ),
+-        })
+-        .collect::<Vec<_>>();
+-    let font_size = text_style.font_size.to_pixels(rem_size);
++    let font_size = text_style.font_size.to_pixels(window.rem_size());
+     let mut wrapper = window
+         .text_system()
+         .line_wrapper(text_style.font(), font_size);
+-    let boundaries = wrapper
+-        .wrap_line(&wrap_fragments, wrap_width)
+-        .map(|boundary| boundary.ix.min(total_len))
+-        .collect::<Vec<_>>();
+-    let mut ranges = Vec::with_capacity(boundaries.len() + 1);
++    let mut ranges = Vec::new();
++    // GPUI wraps one physical line at a time and ignores newline characters.
++    // Keep global UTF-8 offsets (one byte per replaced element) for slicing.
++    let mut finish = |parts: &[WrapLineFragment<'_>], start: usize, end: usize| {
++        let mut from = start;
++        if let Some(width) = wrap_width {
++            for boundary in wrapper.wrap_line(parts, width) {
++                let to = (start + boundary.ix).min(end);
++                if from < to {
++                    ranges.push(from..to);
++                    from = to;
++                }
++            }
++        }
++        if from < end || start == end {
++            ranges.push(from..end);
++        }
++    };
++    let mut parts = Vec::new();
+     let mut start = 0;
+-
+-    for end in boundaries {
+-        if start < end {
+-            ranges.push(start..end);
+-        }
+-        start = end;
+-    }
+-
+-    if start < total_len {
+-        ranges.push(start..total_len);
++    let mut offset = 0;
++    for (ix, item) in items.iter().enumerate() {
++        match item {
++            MeasureItem::Text { text, .. } => {
++                for part in text.split_inclusive('\n') {
++                    let content = part.strip_suffix('\n').unwrap_or(part);
++                    parts.push(WrapLineFragment::text(content));
++                    offset += content.len();
++                    if content.len() != part.len() {
++                        finish(&parts, start, offset);
++                        parts.clear();
++                        offset += 1;
++                        start = offset;
++                    }
++                }
++            }
++            MeasureItem::Image { .. } => {
++                let size = image_sizes[ix].expect("image measured before wrapping");
++                parts.push(WrapLineFragment::element(size.width, IMAGE_LEN));
++                offset += IMAGE_LEN;
++            }
++        }
++    }
++    if offset > start {
++        finish(&parts, start, offset);
+     }
+ 
+     ranges
+@@ -555,7 +604,7 @@
+     window: &mut Window,
+     cx: &mut App,
+ ) -> Option<Size<Pixels>> {
+-    let mut element = img(url.clone())
++    let mut element = img(super::image_source(url, cx))
+         .id(ix)
+         .object_fit(ObjectFit::Contain)
+         .max_w(relative(1.))
+--- a/crates/ui/src/text/node.rs
++++ b/crates/ui/src/text/node.rs
+@@ -58,6 +58,7 @@
+         /// Only contains ListItem, others will be ignored
+         children: Vec<BlockNode>,
+         ordered: bool,
++        start: usize,
+         span: Option<Span>,
+     },
+     ListItem {
+@@ -777,6 +778,7 @@
+     pub(crate) style: TextViewStyle,
+     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+     pub(crate) markdown_extensions: Arc<MarkdownExtensions>,
++    pub(crate) task_handler: Option<Arc<super::TaskHandlerFn>>,
+ }
+ 
+ impl NodeContext {
+@@ -798,7 +800,14 @@
+         let span = self.span;
+         let children = &self.children;
+ 
+-        if self.should_render_inline_flow() {
++        if self.should_render_inline_flow()
++            || self.children.iter().any(|child| {
++                child
++                    .image
++                    .as_ref()
++                    .is_some_and(|im| super::inline_metrics(&im.url, cx).is_some())
++            })
++        {
+             return InlineFlow::new(
+                 span.unwrap_or_default(),
+                 self.inline_flow_items(node_cx, cx),
+@@ -834,7 +843,7 @@
+                     );
+                 }
+                 child_nodes.push(
+-                    img(image.url.clone())
++                    img(super::image_source(&image.url, cx))
+                         .id(ix)
+                         .object_fit(ObjectFit::Contain)
+                         .max_w(relative(1.))
+@@ -848,7 +857,7 @@
+                                 .on_click(move |_, window, cx| {
+                                     window.end_text_selection(cx);
+                                     cx.stop_propagation();
+-                                    cx.open_url(&link.url);
++                                    crate::text::open_link(&link.url, window, cx);
+                                 })
+                         })
+                         .into_any_element(),
+@@ -1244,7 +1253,7 @@
+                 children,
+                 spread,
+                 checked,
+-                ..
++                span,
+             } => v_flex()
+                 .id(("li", options.ix))
+                 .w_full()
+@@ -1312,6 +1321,23 @@
+                                                     .mt(rems(0.4))
+                                                     .mr_1p5()
+                                                     .size(rems(0.875))
++                                                    .id((
++                                                        "task",
++                                                        span.map(|s| s.start).unwrap_or(ix),
++                                                    ))
++                                                    .when_some(
++                                                        node_cx.task_handler.clone(),
++                                                        |this, handler| {
++                                                            let at =
++                                                                span.map(|s| s.start).unwrap_or(0);
++                                                            this.cursor_pointer().on_click(
++                                                                move |_, w, cx| {
++                                                                    cx.stop_propagation();
++                                                                    handler(at, checked, w, cx);
++                                                                },
++                                                            )
++                                                        },
++                                                    )
+                                                     .items_center()
+                                                     .justify_center()
+                                                     .rounded(cx.theme().radius.half())
+@@ -1678,13 +1704,16 @@
+                 )
+                 .into_any_element(),
+             BlockNode::List {
+-                children, ordered, ..
++                children,
++                ordered,
++                start,
++                ..
+             } => v_flex()
+                 .id((if *ordered { "ol" } else { "ul" }, ix))
+                 .pb(mb)
+                 .children({
+                     let mut items = Vec::with_capacity(children.len());
+-                    let mut item_index = 0;
++                    let mut item_index = start.saturating_sub(1);
+                     for (ix, item) in children.into_iter().enumerate() {
+                         let is_item = item.is_list_item();
+ 
+@@ -1694,6 +1723,7 @@
+                             NodeRenderOptions {
+                                 ix,
+                                 ordered: *ordered,
++                                todo: false,
+                                 ..options
+                             },
+                             node_cx,
+--- a/crates/ui/src/text/state.rs
++++ b/crates/ui/src/text/state.rs
+@@ -48,8 +48,24 @@
+     Html,
+ }
+ 
++/// A reusable, converted Markdown AST. No Markdown parsing is performed here.
++#[derive(Clone)]
++pub struct PreparedMarkdown {
++    content: ParsedContent,
++}
++impl PreparedMarkdown {
++    pub fn from_ast(root: markdown::mdast::Node, theme: &HighlightTheme) -> Self {
++        let mut node_cx = NodeContext::default();
++        let document = format::markdown::ast_to_document("", root, &mut node_cx, theme);
++        Self {
++            content: ParsedContent { document, node_cx },
++        }
++    }
++}
++
+ /// The state of a TextView.
+ pub struct TextViewState {
++    pub(super) selection_pass: std::cell::RefCell<super::window_selection::SelectionPass>,
+     pub(super) focus_handle: FocusHandle,
+     pub(super) entity_id: gpui::EntityId,
+     pub(super) list_state: ListState,
+@@ -62,6 +78,8 @@
+     pub(super) text_view_style: TextViewStyle,
+     pub(super) code_block_actions: Option<std::sync::Arc<CodeBlockActionsFn>>,
+     pub(super) markdown_extensions: Arc<MarkdownExtensions>,
++    pub(super) task_handler: Option<Arc<super::TaskHandlerFn>>,
++    prepared: Option<Arc<PreparedMarkdown>>,
+ 
+     pub(super) is_selecting: bool,
+     multi_click_selection: Option<TextViewMultiClickSelection>,
+@@ -131,6 +149,7 @@
+         let _parse_task = cx.background_spawn(UpdateFuture::new(format, rx, tx_result));
+ 
+         let mut this = Self {
++            selection_pass: Default::default(),
+             focus_handle,
+             entity_id,
+             bounds: Bounds::default(),
+@@ -147,6 +166,8 @@
+             text_view_style: TextViewStyle::default(),
+             code_block_actions: None,
+             markdown_extensions: Arc::default(),
++            task_handler: None,
++            prepared: None,
+             is_selecting: false,
+             auto_scroll: AutoScroll::default(),
+             parsed_content: Default::default(),
+@@ -162,6 +183,22 @@
+         this
+     }
+ 
++    pub(super) fn set_prepared(&mut self, prepared: Arc<PreparedMarkdown>, cx: &mut Context<Self>) {
++        if self
++            .prepared
++            .as_ref()
++            .is_some_and(|old| Arc::ptr_eq(old, &prepared))
++        {
++            return;
++        }
++        self.revision += 1;
++        self.parsed_content = prepared.content.clone();
++        self.parsed_error = None;
++        self.prepared = Some(prepared);
++        self.reset_selection();
++        cx.notify();
++    }
++
+     /// Get the text content.
+     pub(crate) fn source(&self) -> SharedString {
+         self.parsed_content.document.source.clone()
+@@ -396,7 +433,7 @@
+     pub(super) fn on_action_select_all(
+         &mut self,
+         _: &SelectAll,
+-        _: &mut Window,
++        window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
+         if !self.selectable {
+@@ -404,6 +441,11 @@
+             return;
+         }
+ 
++        // The focused state is leased during this action. Clear the
++        // window snapshot directly without re-entering the same entity.
++        if let Some(root) = window.root::<crate::Root>().flatten() {
++            root.update(cx, |root, _| root.text_selection = Default::default());
++        }
+         self.select_all(cx);
+     }
+ 
+@@ -443,6 +485,7 @@
+         let mut node_cx = self.parsed_content.node_cx.clone();
+ 
+         node_cx.code_block_actions = self.code_block_actions.clone();
++        node_cx.task_handler = self.task_handler.clone();
+         node_cx.markdown_extensions = self.markdown_extensions.clone();
+         node_cx.style = self.text_view_style.clone();
+ 
+--- a/crates/ui/src/text/text_view.rs
++++ b/crates/ui/src/text/text_view.rs
+@@ -47,6 +47,8 @@
+     scrollable: bool,
+     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+     markdown_extensions: Arc<MarkdownExtensions>,
++    prepared: Option<Arc<super::PreparedMarkdown>>,
++    task_handler: Option<Arc<super::TaskHandlerFn>>,
+ }
+ 
+ /// A plugin that can configure a [`TextView`].
+@@ -86,6 +88,8 @@
+             scrollable: false,
+             code_block_actions: None,
+             markdown_extensions: Arc::default(),
++            prepared: None,
++            task_handler: None,
+         }
+     }
+ 
+@@ -102,6 +106,8 @@
+             scrollable: false,
+             code_block_actions: None,
+             markdown_extensions: Arc::default(),
++            prepared: None,
++            task_handler: None,
+         }
+     }
+ 
+@@ -118,9 +124,27 @@
+             scrollable: false,
+             code_block_actions: None,
+             markdown_extensions: Arc::default(),
++            prepared: None,
++            task_handler: None,
+         }
+     }
+ 
++    /// Render a pre-converted AST, retaining its cached layout and inline states.
++    pub fn prepared(id: impl Into<ElementId>, prepared: Arc<super::PreparedMarkdown>) -> Self {
++        let mut view = Self::markdown(id, "");
++        view.text = None;
++        view.prepared = Some(prepared);
++        view
++    }
++    /// Handle a task checkbox using its byte span in the supplied AST.
++    pub fn on_task_toggle(
++        mut self,
++        handler: impl Fn(usize, bool, &mut Window, &mut App) + Send + Sync + 'static,
++    ) -> Self {
++        self.task_handler = Some(Arc::new(handler));
++        self
++    }
++
+     /// Set [`TextViewStyle`].
+     pub fn style(mut self, style: TextViewStyle) -> Self {
+         self.text_view_style = style;
+@@ -278,6 +302,10 @@
+ 
+         state.update(cx, |state, cx| {
+             state.code_block_actions = self.code_block_actions.clone();
++            state.task_handler = self.task_handler.clone();
++            if let Some(prepared) = &self.prepared {
++                state.set_prepared(prepared.clone(), cx);
++            }
+             state.set_markdown_extensions(self.markdown_extensions.clone(), cx);
+             state.selectable = self.selectable;
+             state.scrollable = self.scrollable;
+@@ -345,11 +373,44 @@
+             crate::Root::register_selectable_text_view(state, hitbox, window, cx);
+         }
+ 
++        // A prepared block can be remounted with a different entity id.
++        // Capture the final paint after mouse-up, before scrolling clips it.
++        let selection = self
++            .prepared
++            .as_ref()
++            .filter(|_| self.selectable)
++            .and_then(|source| {
++                window
++                    .root::<crate::Root>()
++                    .flatten()
++                    .map(|root| (source, root))
++            });
++        if let Some((source, root)) = &selection {
++            let view = state.read(cx);
++            view.selection_pass
++                .replace(root.read(cx).text_selection.begin_block(
++                    source,
++                    view.entity_id,
++                    view.has_view_selection(),
++                ));
++        }
+         GlobalState::global_mut(cx)
+             .text_view_state_stack
+             .push(state.clone());
+         request_layout.element.paint(window, cx);
+         GlobalState::global_mut(cx).text_view_state_stack.pop();
++        if let Some((source, root)) = selection {
++            let view = state.read(cx);
++            if let super::window_selection::SelectionPass::Record(ranges) =
++                view.selection_pass.take()
++                && ranges.iter().any(Option::is_some)
++            {
++                let text = view.selected_text();
++                root.update(cx, |root, _| {
++                    root.text_selection.save_block(source, text, ranges)
++                });
++            }
++        }
+     }
+ }
+ 
+@@ -460,7 +521,7 @@
+             "unloaded inline image fallback should stay generic and compact"
+         );
+     }
+-  
++
+     #[test]
+     fn plugin_accepts_text_view_plugins_beyond_markdown() {
+         let view = TextView::markdown("plugin-test", "").plugin(DummyTextViewPlugin);
+--- a/crates/ui/src/text/format/markdown.rs
++++ b/crates/ui/src/text/format/markdown.rs
+@@ -180,6 +180,10 @@
+                 text.push_str(&parse_paragraph(paragraph, c, cx));
+             });
+         }
++        Node::Break(_) => {
++            text = "\n".into();
++            paragraph.push(InlineNode::new("\n"));
++        }
+         Node::Text(val) => {
+             text = val.value.clone();
+             paragraph.push_str(&val.value)
+@@ -301,7 +305,7 @@
+     text
+ }
+ 
+-fn ast_to_document(
++pub(crate) fn ast_to_document(
+     source: &str,
+     root: mdast::Node,
+     cx: &mut NodeContext,
+@@ -374,6 +378,7 @@
+                 .collect();
+             BlockNode::List {
+                 ordered: list.ordered,
++                start: list.start.unwrap_or(1) as usize,
+                 children,
+                 span: new_span(list.position, cx),
+             }
+--- a/crates/ui/src/text/format/html.rs
++++ b/crates/ui/src/text/format/html.rs
+@@ -501,6 +501,7 @@
+                 let ordered = name.local == local_name!("ol");
+                 let children = consume_children_nodes(node, paragraph, cx);
+                 Some(BlockNode::List {
++                    start: 1,
+                     children,
+                     ordered,
+                     span: None,
+--- a/crates/ui/src/highlighter/diagnostics.rs
++++ b/crates/ui/src/highlighter/diagnostics.rs
+@@ -1,7 +1,6 @@
+ use std::{
+     cmp::Ordering,
+     ops::{Deref, Range},
+-    usize,
+ };
+ 
+ use gpui::{px, App, HighlightStyle, Hsla, SharedString, UnderlineStyle};
+--- a/crates/ui/src/highlighter/highlighter.rs
++++ b/crates/ui/src/highlighter/highlighter.rs
+@@ -9,7 +9,6 @@
+ use std::{
+     collections::{BTreeSet, HashMap},
+     ops::{ControlFlow, Range},
+-    usize,
+ };
+ use tree_sitter::{
+     InputEdit, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
+@@ -429,9 +428,8 @@
+     ///
+     /// Uses incremental parsing by `edit` to efficiently update the highlighter's state.
+     /// When `timeout` is `Some`, aborts if parsing exceeds the given duration
+-    /// and returns `false`. On timeout the old tree is preserved so highlighting
+-    /// still works with stale data, but `self.text` is updated so that the
+-    /// caller can send the current text to a background parse.
++    /// and returns false. The edited primary tree remains available for
++    /// background parsing. Injection trees with obsolete offsets are discarded.
+     /// When `timeout` is `None`, parsing runs to completion and always returns `true`.
+     pub fn update(
+         &mut self,
+@@ -457,6 +455,16 @@
+             .take()
+             .unwrap_or(self.parser.parse("", None).unwrap());
+         old_tree.edit(&edit);
++
++        // Injection trees use absolute byte offsets and are not edited with
++        // the primary tree. Matching included ranges alone cannot prove that
++        // their contents are unchanged (even for equal-length replacements).
++        self.injection_layers.retain(|layer| {
++            layer.byte_range.end <= edit.start_byte
++                || (edit.old_end_byte == edit.new_end_byte
++                    && edit.old_end_position == edit.new_end_position
++                    && layer.byte_range.start >= edit.old_end_byte)
++        });
+ 
+         let mut timed_out = false;
+         let start = Instant::now();
+@@ -488,7 +496,9 @@
+         );
+ 
+         if timed_out || new_tree.is_none() {
+-            // Restore the old tree so highlighting continues with stale data.
++            // A cancelled parser would otherwise resume this revision on
++            // the next keystroke, even when the input has changed again.
++            self.parser.reset();
+             self.tree = Some(old_tree);
+             self.text = text.clone();
+             return false;
+--- a/crates/ui/src/table/column.rs
++++ b/crates/ui/src/table/column.rs
+@@ -1,4 +1,3 @@
+-use std::f32;
+ 
+ use gpui::{
+     Bounds, Context, Edges, Empty, EntityId, IntoElement, ParentElement as _, Pixels, Render,
+--- a/crates/ui/src/input/element.rs
++++ b/crates/ui/src/input/element.rs
+@@ -1300,9 +1300,23 @@
+                 };
+ 
+                 let sub_line: SharedString = line_text[range.clone()].to_string().into();
++                // Never pass a partial UTF-8 character to the platform shaper.
++                // A stale overlay must affect only this visual line, not text.
++                let mut end = 0;
++                let valid = line_runs.iter().all(|run| {
++                    end += run.len;
++                    sub_line.is_char_boundary(end)
++                }) && end == sub_line.len();
++                let fallback;
++                let safe_runs = if valid {
++                    line_runs.as_slice()
++                } else {
++                    fallback = window.text_style().to_run(sub_line.len());
++                    std::slice::from_ref(&fallback)
++                };
+                 let shaped_line = window
+                     .text_system()
+-                    .shape_line(sub_line, font_size, &line_runs, None);
++                    .shape_line(sub_line, font_size, safe_runs, None);
+ 
+                 wrapped_lines.push(shaped_line);
+             }
+@@ -1556,9 +1570,21 @@
+         let font = style.font();
+         let text_size = style.font_size.to_pixels(window.rem_size());
+ 
+-        self.state.update(cx, |state, cx| {
++        let (line_number_width, line_number_len, wrap_width) = self.state.update(cx, |state, cx| {
+             state.display_map.set_font(font, text_size, cx);
+             state.display_map.ensure_text_prepared(&state.text, cx);
++            let (gutter, digits) =
++                Self::layout_line_numbers(state, &state.text, text_size, &style, window);
++            let width = (state.mode.is_multi_line() && state.soft_wrap)
++                .then(|| (bounds.size.width - gutter - RIGHT_MARGIN).max(px(1.)));
++            // A live resize must use the current frame's wrap map when deriving
++            // visible rows, otherwise a stationary drag can leave text clipped.
++            if state.mode.is_code_editor()
++                && state.last_layout.as_ref().and_then(|l| l.wrap_width) != width
++            {
++                state.display_map.on_layout_changed(width, cx);
++            }
++            (gutter, digits, width)
+         });
+ 
+         let state = self.state.read(cx);
+@@ -1579,7 +1605,6 @@
+         );
+ 
+         let state = self.state.read(cx);
+-        let multi_line = state.mode.is_multi_line();
+         let text = state.text.clone();
+         let is_empty = text.len() == 0;
+         let placeholder = self.placeholder.clone();
+@@ -1602,17 +1627,7 @@
+             (&text, fg)
+         };
+ 
+-        // Calculate the width of the line numbers
+-        let (line_number_width, line_number_len) =
+-            Self::layout_line_numbers(&state, &text, text_size, &text_style, window);
+-
+         let mut bounds = bounds;
+-        let wrap_width = if multi_line && state.soft_wrap {
+-            Some(bounds.size.width - line_number_width - RIGHT_MARGIN)
+-        } else {
+-            None
+-        };
+-
+         let visible_line_byte_offsets: Vec<usize> = visible_buffer_lines
+             .iter()
+             .map(|&bl| state.text.line_start_offset(bl))
+@@ -1976,20 +1991,23 @@
+                     cx.notify();
+                 });
+             }
+-        }
+-
+-        // And reset focused_input when next_frame start
+-        window.on_next_frame({
+-            let state = self.state.clone();
+-            move |window, cx| {
+-                if !focused && Root::read(window, cx).focused_input.as_ref() == Some(&state) {
++        } else {
++            // In an occluded window the next frame may be deferred indefinitely.
++            // Compare IDs so the callback cannot keep a closed editor alive.
++            let id = self.state.entity_id();
++            window.on_next_frame(move |window, cx| {
++                if Root::read(window, cx)
++                    .focused_input
++                    .as_ref()
++                    .is_some_and(|input| input.entity_id() == id)
++                {
+                     Root::update(window, cx, |root, _, cx| {
+                         root.focused_input = None;
+                         cx.notify();
+                     });
+                 }
+-            }
+-        });
++            });
++        }
+ 
+         // Paint multi line text
+         let line_height = window.line_height();
+--- a/crates/ui/src/text/window_selection.rs
++++ b/crates/ui/src/text/window_selection.rs
+@@ -1,8 +1,14 @@
++use super::PreparedMarkdown;
++use crate::input::Selection;
+ use gpui::{
+     App, Bounds, Context, Element, ElementId, Entity, EntityId, GlobalElementId, Hitbox,
+     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+     MouseUpEvent, Pixels, Point, ScrollWheelEvent, Style, WeakEntity, Window,
+ };
++use std::{
++    rc::Rc,
++    sync::{Arc, Weak},
++};
+ 
+ use crate::{Root, global_state::GlobalState, scroll::AutoScroll, text::TextViewState};
+ 
+@@ -13,10 +19,79 @@
+ /// TextView, so the selection follows the content when it scrolls.
+ #[derive(Default)]
+ pub struct WindowTextSelection {
++    // Includes virtualized rows which have no TextViewState yet.
++    all_prepared: Option<String>,
++    // Only selected blocks survive virtualization. Weak keys cannot keep a
++    // closed document alive or match another copy of the same paragraph.
++    saved: Vec<SavedBlock>,
++    // Only the views in the drag band at release may contribute ranges.
++    // Later rows recycled into the same screen coordinates must stay clear.
++    pending: std::collections::HashSet<EntityId>,
+     pub(crate) anchor: Option<SelectionEndpoint>,
+     pub(crate) cursor: Option<SelectionEndpoint>,
+     pub(crate) is_selecting: bool,
+     pub(crate) did_hit_text: bool,
++}
++
++struct SavedBlock {
++    source: Weak<PreparedMarkdown>,
++    text: String,
++    ranges: Rc<Vec<Option<Selection>>>,
++}
++
++#[derive(Default)]
++pub(super) enum SelectionPass {
++    #[default]
++    Live,
++    All,
++    Skip,
++    Record(Vec<Option<Selection>>),
++    Replay(Rc<Vec<Option<Selection>>>, usize),
++}
++
++impl WindowTextSelection {
++    pub(super) fn begin_block(
++        &self,
++        source: &Arc<PreparedMarkdown>,
++        id: EntityId,
++        local: bool,
++    ) -> SelectionPass {
++        if self.all_prepared.is_some() {
++            return SelectionPass::All;
++        }
++        if self.is_selecting {
++            return SelectionPass::Live;
++        }
++        if let Some(block) = self
++            .saved
++            .iter()
++            .find(|b| b.source.as_ptr() == Arc::as_ptr(source))
++        {
++            return SelectionPass::Replay(block.ranges.clone(), 0);
++        }
++        if local || self.pending.contains(&id) {
++            SelectionPass::Record(Vec::new())
++        } else if !self.pending.is_empty() || !self.saved.is_empty() {
++            SelectionPass::Skip
++        } else {
++            SelectionPass::Live
++        }
++    }
++
++    pub(super) fn save_block(
++        &mut self,
++        source: &Arc<PreparedMarkdown>,
++        text: String,
++        ranges: Vec<Option<Selection>>,
++    ) {
++        if !text.trim().is_empty() {
++            self.saved.push(SavedBlock {
++                source: Arc::downgrade(source),
++                text,
++                ranges: Rc::new(ranges),
++            });
++        }
++    }
+ }
+ 
+ /// A selection endpoint, content-anchored to a TextView.
+@@ -155,9 +230,28 @@
+         });
+     }
+ 
++    /// Highlight all selectable prepared blocks, including future list rows.
++    /// The caller provides the full document text in reading order.
++    pub fn select_all_prepared(&mut self, text: String, cx: &mut Context<Self>) {
++        self.clear_text_selection(cx);
++        if !text.is_empty() {
++            self.text_selection.all_prepared = Some(text);
++            cx.notify();
++        }
++    }
++
+     /// Whether there is an active text selection (window-level or view-local).
+     pub(crate) fn has_text_selection(&self, cx: &App) -> bool {
+-        if self.text_selection.resolved_points(cx).is_some() {
++        if self.text_selection.all_prepared.is_some() {
++            return true;
++        }
++        if self
++            .text_selection
++            .saved
++            .iter()
++            .any(|b| b.source.strong_count() > 0)
++            || self.text_selection.resolved_points(cx).is_some()
++        {
+             return true;
+         }
+         self.selectable_text_views.values().any(|(view, _)| {
+@@ -175,6 +269,19 @@
+     /// copy action racing ahead of a pending repaint may observe the previous
+     /// selection state.
+     pub(crate) fn window_selected_text(&self, cx: &App) -> String {
++        if let Some(text) = &self.text_selection.all_prepared {
++            return text.clone();
++        }
++        if !self.text_selection.saved.is_empty() {
++            return self
++                .text_selection
++                .saved
++                .iter()
++                .filter(|b| b.source.strong_count() > 0)
++                .map(|b| b.text.as_str())
++                .collect::<Vec<_>>()
++                .join("\n");
++        }
+         let resolved = self.text_selection.resolved_points(cx);
+         let single_view = self.text_selection.single_view();
+ 
+@@ -215,7 +322,11 @@
+ 
+     /// Clear the window selection and all view-local selections.
+     pub fn clear_text_selection(&mut self, cx: &mut Context<Self>) {
+-        let had_window_selection = self.text_selection.anchor.is_some();
++        let had_window_selection = self.text_selection.all_prepared.take().is_some()
++            || self.text_selection.anchor.is_some()
++            || !self.text_selection.saved.is_empty();
++        self.text_selection.saved.clear();
++        self.text_selection.pending.clear();
+         self.text_selection.anchor = None;
+         self.text_selection.cursor = None;
+         self.text_selection.is_selecting = false;
+@@ -357,6 +468,17 @@
+             self.text_selection.anchor = None;
+             self.text_selection.cursor = None;
+             return;
++        }
++        if let Some((a, b)) = self.text_selection.resolved_points(cx) {
++            let single = self.text_selection.single_view();
++            for (&id, (_, hitbox)) in &self.selectable_text_views {
++                if single.is_none_or(|v| v == id)
++                    && hitbox.bounds.bottom() > a.y.min(b.y)
++                    && hitbox.bounds.top() <= a.y.max(b.y)
++                {
++                    self.text_selection.pending.insert(id);
++                }
++            }
+         }
+         // Only a true hit anchor (inside == true) had `is_selecting` and
+         // auto-scroll set in `start_text_selection`; a proxy-anchored view

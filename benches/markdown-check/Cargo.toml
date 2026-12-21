@@ -1,0 +1,11 @@
+[workspace]
+
+[package]
+name = "markdown-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+original = { package = "markdown", version = "=1.0.0" }
+patched = { package = "markdown", path = "../../vendor/markdown" }

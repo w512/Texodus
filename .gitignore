@@ -1,36 +1,26 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+/target/
+/benches/core/target/
+/benches/renderers/target/
+/benches/markdown-check/target/
 
-node_modules
-dist
-dist-ssr
-*.local
-
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
+# Local configuration, work notes and signing material
 .DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-# Other stuff
-CLAUDE.md
-AGENTS.md
+.idea/
+.vscode/
 .claude/
-docs/
+AGENTS.md
+CLAUDE.md
 build-mac.sh
-files-for-tests/
+.env
+.env.*
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+*.keychain-db
+__pycache__/
+*.pyc
 
-
-# npm artifacts — bun.lock is the single lockfile (Tauri config invokes bun)
-package-lock.json
+# Internal development reports stay local
+/docs/

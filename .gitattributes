@@ -1,0 +1,6 @@
+# Keep fixture bytes, upstream license text and patch context intact.
+/fixtures/** -text -whitespace
+/fixtures/large-*.md linguist-generated
+/assets/licenses/** -text -whitespace
+/vendor/** -text -whitespace linguist-vendored
+/scripts/*.sh text eol=lf

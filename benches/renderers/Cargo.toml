@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "renderer-probe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+mitex = "=0.2.4"
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }

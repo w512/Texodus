@@ -1,0 +1,125 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Layout {
+    Editor,
+    Split,
+    Preview,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+    System,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+pub enum Scheme {
+    #[default]
+    Native,
+    Default,
+    Solarized,
+    Nord,
+    Monokai,
+    Dracula,
+    GitHub,
+    Catppuccin,
+    Gruvbox,
+    Everforest,
+    Matrix,
+    KitAyu,
+    KitCatppuccin,
+    KitEverforest,
+    KitFlexoki,
+    KitGruvbox,
+    KitHybrid,
+    KitMac,
+    KitMellifluous,
+    KitMolokai,
+    KitSolarized,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+pub enum Typeface {
+    #[default]
+    Mono,
+    System,
+    Serif,
+    Courier,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct Settings {
+    pub layout: Layout,
+    pub theme: Theme,
+    pub size: u8,
+    pub scheme: Scheme,
+    pub editor_font: Typeface,
+    pub preview_font: Typeface,
+    pub line_height: u8,
+    pub document_width: u16,
+    pub preview_zoom: u16,
+    pub smart_typing: bool,
+    pub sync: bool,
+    pub sidebar: bool,
+    pub auto_save: bool,
+    pub restore_session: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            layout: Layout::Split,
+            theme: Theme::System,
+            size: 15,
+            scheme: Scheme::Native,
+            editor_font: Typeface::Mono,
+            preview_font: Typeface::System,
+            line_height: 160,
+            document_width: 0,
+            preview_zoom: 100,
+            smart_typing: true,
+            sync: true,
+            sidebar: false,
+            auto_save: false,
+            restore_session: true,
+        }
+    }
+}
+impl Settings {
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        let result = fs::read(path)
+            .and_then(|b| serde_json::from_slice::<Self>(&b).map_err(io::Error::other));
+        match result {
+            Ok(mut s) => {
+                s.size = s.size.clamp(11, 32);
+                s.line_height = s.line_height.clamp(110, 220);
+                s.preview_zoom = s.preview_zoom.clamp(75, 200);
+                if s.document_width != 0 {
+                    s.document_width = s.document_width.clamp(360, 1600);
+                }
+                (s, None)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (Self::default(), None),
+            Err(e) => (
+                Self::default(),
+                Some(format!("Using default settings: {e}")),
+            ),
+        }
+    }
+    pub fn store(self, path: &Path) -> io::Result<()> {
+        store_json(&self, path)
+    }
+}
+pub(crate) fn store_json(value: &impl Serialize, path: &Path) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing settings directory"))?;
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(&serde_json::to_vec_pretty(value)?)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}

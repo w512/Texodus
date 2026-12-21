@@ -1,112 +1,74 @@
+<p align="center"><img src="assets/icon-128.png" width="88" alt=""></p>
+
 # Texodus
 
-Texodus is a modern, fast, and beautiful Markdown editor built with **Tauri 2** and **Vue 3**. Designed for performance and a premium user experience, it combines the power of Rust with the flexibility of modern web technologies to provide a native-feeling desktop writing environment with robust support for the **GitHub Flavored Markdown (GFM)** standard.
+Texodus is a native Markdown editor for **macOS on Apple Silicon**, written in Rust with GPUI. Write in a single column, preview the finished document, or keep both views in sync as you edit.
 
-![Texodus Editor Preview](screenshots/Screenshot_01.png)
+[Download from GitHub Releases](https://github.com/w512/texodus/releases) · [What's new in 5.0](CHANGELOG.md) · [Build from source](#build-from-source)
 
-## 📥 Installation
+![A field notebook in Texodus with a workspace, Markdown source, a rendered table and interactive tasks](screenshots/editor.png)
 
-Download the latest release from the [releases page](https://github.com/w512/texodus/releases). It's available for **macOS**, **Windows**, and **Linux**. You can also build it from source.
+## Install
 
-## ✨ Features
+1. Download **Texodus-5.0.0-arm64.dmg** from the releases page. Version 5 requires macOS 12 or later and an Apple Silicon Mac.
+2. Quit Texodus, open the disk image and drag **Texodus.app** to **Applications**.
+3. Eject the image and open Texodus from Applications.
 
--   **CodeMirror 6 Editor**: Modern editing experience with markdown syntax highlighting, smart indentation, and large-document performance.
--   **Live Markdown Preview**: Real-time, debounced rendering with full **GitHub Flavored Markdown (GFM)** support — tables, strikethrough, autolinks, and interactive task list checkboxes you can toggle directly in the preview.
--   **TeX Math**: Render inline `$...$` / `\(...\)` and display `$$...$$` / `\[...\]` / `\begin{equation}` (plus common LaTeX environments such as `align`, `gather`, `multline`, and `pmatrix`) with KaTeX in the live preview and HTML exports, and with MathJax vector SVG in PDF exports. Formulas may wrap across lines, a single `$` on its own line opens display math, and `$` inside `\text{…}` or `\$` is preserved. HTML output uses MathML, so exported pages stay self-contained with no stylesheet or font downloads.
--   **Mermaid Diagrams**: Render flowcharts, sequence diagrams, and other Mermaid graph types inline in the preview, themed to match the active color scheme.
--   **Local Images**: Embed images with relative (`![](images/foo.png)`) or absolute filesystem paths — resolved against the open document's directory via Tauri's asset protocol.
--   **Export**: Save the current document as standalone HTML or PDF.
--   **Workspace Sidebar**: Open a folder to browse its Markdown files in a lazy-loaded tree, with a context menu to create, rename, delete, and reveal files. Clicking a file opens it in the current window; `Cmd/Ctrl+Click` (or the context menu) opens it in a new window.
--   **Quick Open**: A `Cmd/Ctrl+P` palette to fuzzy-find and jump to any file in the workspace.
--   **Find & Replace**: A full-width find bar (`Cmd/Ctrl+F`, replace with `Cmd+Alt+F` / `Ctrl+H`) with live match counts, case-sensitive, whole-word, and regular-expression toggles, an explicit replace toggle, plus replace-current and replace-all. Search works in both the editor and the live preview; replace is enabled whenever the editor pane is mounted.
--   **Color Previews**: Color swatches beside `#RGB` and `#RRGGBB` values in prose and inline code, including HTML and PDF exports.
--   **Multi-Document & Multi-Window**: Open multiple documents in a new tabbed interface or separate native windows. A file that is already open elsewhere gets its window focused instead of being opened twice.
--   **Auto-Reload**: Files are automatically reloaded when they are changed on disk by external programs.
--   **Settings Mode**: A dedicated settings mode for easier configuration.
--   **Dynamic Layouts**: Switch between **Split View**, **Focus Mode** (editor only), and **Preview Only** modes.
--   **10 Color Schemes**: Default, Solarized, Nord, Monokai, Dracula, GitHub, Catppuccin, Gruvbox, Everforest, and Matrix — each with light and dark variants.
--   **Document Statistics**: Live word / character / line counts and reading-time estimates.
--   **Custom Typography**: Curated editor and preview fonts (JetBrains Mono, Iosevka, Inter, Roboto, Merriweather, …), all bundled locally — no network fonts.
--   **Native Integration**:
-    -   Full system menu support with keyboard accelerators.
-    -   Open Recent submenu in the File menu.
-    -   Drag-and-drop file support.
-    -   Window state persistence (remembers size, position, and maximized state).
-    -   Unsaved changes protection.
--   **Secure & Fast**: Built on Tauri 2 with a strict CSP and a local-first philosophy — no telemetry, no cloud.
+**Upgrading from 4.x?** Save your drafts to files before replacing the app. Open your Markdown files directly in version 5. The new editor starts with its own preferences and session. On Windows and Linux, use the [4.6.5 release](https://github.com/w512/texodus/releases/tag/v4.6.5).
 
-## 📸 Gallery
+Use **Texodus → Check for Updates…** to check manually. To check once a day, enable **Settings → Files → Automatically check for updates**. You decide when to install an update.
 
-### Preview Only Mode (dark theme)
-![Preview Only Mode](screenshots/Screenshot_02.png)
+## Working with Markdown
 
-### Split View Mode
-![Split View](screenshots/Screenshot_03.png)
+- **Write and review.** Drag the column edges to adjust the line length. Switch between the editor, split view and preview without losing your place. Check off tasks directly in the preview.
+- **Navigate a project.** Open a folder, filter files with Quick Open and jump between headings in the outline. Pin tabs or use separate windows for different projects.
+- **Edit across a document.** Search rendered text, use regular expressions and capture groups, and undo a replacement across the whole file in one step.
+- **Publish a copy.** Preview local images, tables, highlighted code, Mermaid diagrams and TeX math. Export the current text, including unsaved edits, to HTML, PDF or plain text.
 
-## 🛠️ Tech Stack
+![A Mermaid flowchart and a typeset equation beside their source in the Nord dark theme](screenshots/diagrams.png)
 
--   **Core**: [Tauri 2](https://v2.tauri.app/) (Rust)
--   **Frontend**: [Vue 3](https://vuejs.org/) (Composition API) + [Vite](https://vitejs.dev/)
--   **Editor**: [CodeMirror 6](https://codemirror.net/)
--   **State**: [Pinia](https://pinia.vuejs.org/)
--   **Markdown**: [marked.js](https://marked.js.org/) compliant with the **GitHub Flavored Markdown (GFM)** specification, with [DOMPurify](https://github.com/cure53/dompurify) for sanitization and [KaTeX](https://katex.org/) for TeX math.
--   **Diagrams**: [Mermaid](https://mermaid.js.org/)
--   **Syntax Highlighting**: [Prism.js](https://prismjs.com/) (preview code blocks)
--   **Styling**: Vanilla CSS (no frameworks) with CSS variables for theming.
--   **Package Manager**: [Bun](https://bun.sh/) (recommended)
+## Keyboard shortcuts
 
-## 🚀 Getting Started (for Developers)
+| Action | Shortcut |
+| --- | --- |
+| Command palette | ⌘K |
+| Quick Open | ⌘P |
+| Toggle sidebar | ⌥⌘S |
+| Editor, split view, preview | ⌘1, ⌘2, ⌘3 |
+| Focus mode | ⇧⌘F |
+| Find / replace | ⌘F / ⌥⌘F |
+| Reopen a closed tab | ⇧⌘T |
+| Settings | ⌘, |
 
-#### Prerequisites
+## Files and recovery
 
--   [Rust](https://www.rust-lang.org/tools/install) installed.
--   [Bun](https://bun.sh/) (preferred) or Node.js.
--   System-specific dependencies for Tauri (see [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/)).
+Texodus edits UTF-8 files. If a file changes on disk while you have local edits, the editor asks before overwriting it. Auto Save is optional and applies to files that already have a path.
 
-#### Installation
+Crash recovery also covers untitled drafts. Recovery copies are stored as unencrypted text in the local profile, even when **Restore Tabs on Launch** is off. Changes made just before a crash may be missing. Keep separate backups of important files.
 
-1.  Clone the repository:
-    ```bash
-    git clone https://github.com/w512/texodus.git
-    cd texodus
-    ```
+## Build from source
 
-2.  Install dependencies:
-    ```bash
-    bun install
-    ```
+On a Mac with Xcode, the Metal toolchain and rustup installed, clone the repository and run the following commands. The Rust toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml).
 
-3.  Run the development server:
-    ```bash
-    bun run tauri dev
-    ```
-
-#### 📦 Building
-
-To create a production-ready installer for your current platform:
-
-```bash
-bun run tauri build
+```sh
+git clone https://github.com/w512/texodus.git
+cd texodus
+cargo run --release --locked -p texodus-native -- fixtures/basic.md
 ```
 
-Linux builds produce `.deb`, `.AppImage`, and `.rpm` packages; macOS produces `.dmg` and `.app`; Windows produces an NSIS installer.
+Run `./scripts/package-macos.sh` to build `target/release/Texodus.app` with Sparkle. Run `./scripts/dmg-macos.sh` to also create a disk image and a SHA-256 checksum. Local builds use an ad hoc signature by default. See [RELEASING.md](RELEASING.md) for Developer ID builds.
 
-> **Note (Linux/AppImage):** the release pipeline strips the bundled Wayland/DRM client libraries (`libwayland-*`, `libgbm`, `libdrm*`) from the AppImage after packaging so they resolve from the host — otherwise WebKitGTK's EGL init fails on recent Mesa (see the repack step in [`release.yml`](.github/workflows/release.yml)). A locally built AppImage does not get this treatment; if it aborts with `EGL_BAD_PARAMETER`, remove those libraries from the AppImage the same way.
+### Checks
 
-## 🏗️ Project Structure
+```sh
+cargo fmt --all -- --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets --features smoke -- -D warnings
+cargo run --release --locked -p texodus-native --features smoke -- --smoke
+```
 
--   `src/`: Vue.js frontend source code.
-    -   `assets/`: App icons and static assets.
-    -   `components/`: Reusable Vue components.
-    -   `composables/`: Shared logic (CodeMirror, native menus, formatting, scroll sync).
-    -   `services/`: Core application services (file I/O, export, Mermaid, sanitization).
-    -   `stores/`: Pinia state management (editor, settings, workspace).
-    -   `themes/`: Color scheme definitions and Prism stylesheet.
-    -   `utils/`: Path helpers and other small utilities.
--   `src-tauri/`: Rust backend and Tauri configuration.
--   `screenshots/`: Application screenshots for documentation.
+The last command runs the macOS window tests with an isolated profile. It opens real windows and writes screenshots under `target/`.
 
+## License
 
-## 📄 License
-
-This project is licensed under the GNU General Public License v3 - see the [LICENSE](LICENSE.txt) file for details.
+Texodus is distributed under the [GNU General Public License v3](LICENSE.txt). See [dependencies and notices](DEPENDENCIES.md) for bundled components.

@@ -1,0 +1,37 @@
+[package]
+name = "texodus-native"
+version = "5.0.0"
+edition = "2024"
+default-run = "texodus-native"
+
+[dependencies]
+base64 = "=0.22.1"
+typst-as-lib = "=0.18.0"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
+typst-pdf = "=0.15.1"
+latex-rust = "=3.0.3"
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+roxmltree = "=0.20.0"
+resvg = { version = "=0.45.1", default-features = false, features = ["text", "system-fonts"] }
+regex = "=1.12.4"
+notify = "=7.0.0"
+async-channel = "=2.5.0"
+texodus-core = { path = "../texodus-core" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe" }
+gpui-platform = { git = "https://github.com/zed-industries/zed", package = "gpui_platform", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component.git", rev = "063e55bbc4fb13907a988111e3581595cbcaefde", features = ["tree-sitter-markdown", "tree-sitter-markdown-inline", "tree-sitter-javascript", "tree-sitter-rust", "tree-sitter-python", "tree-sitter-bash", "tree-sitter-html", "tree-sitter-css", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-yaml", "tree-sitter-toml"] }
+gpui-component-assets = { git = "https://github.com/longbridge/gpui-component.git", rev = "063e55bbc4fb13907a988111e3581595cbcaefde" }
+dirs = "=6.0.0"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+rfd = "=0.15.4"
+
+[features]
+smoke = ["gpui-platform/test-support"]
+
+[dev-dependencies]
+tree-sitter = "=0.26.9"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "1d217ee39d381ac101b7cf49d3d22451ac1093fe", features = ["test-support"] }
+instant = "=0.1.13"
+
+[build-dependencies]
+cc = "=1.2.65"

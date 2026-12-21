@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="270" height="42" viewBox="0 0 270 42">
+  <rect x="1" y="1" width="268" height="40" rx="8" fill="#e1f4ef"/>
+  <circle cx="23" cy="21" r="11" fill="#087963"/>
+  <path d="M17 21 L21 25 L29 17" stroke="white" stroke-width="2" fill="none"/>
+  <text x="44" y="27" font-family="Arial, DejaVu Sans, sans-serif" font-size="16" fill="#115749">SVG · Локальный файл</text>
+</svg>

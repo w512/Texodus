@@ -1,0 +1,14 @@
+[workspace]
+members = ["crates/texodus-core", "crates/texodus-native"]
+resolver = "3"
+exclude = ["vendor/gpui-component", "vendor/markdown"]
+
+[patch."https://github.com/longbridge/gpui-component.git"]
+gpui-component = { path = "vendor/gpui-component/crates/ui" }
+
+# Markdown tokenization is CPU-bound even in debug editor sessions.
+[profile.dev.package.markdown]
+opt-level = 2
+
+[patch.crates-io]
+markdown = { path = "vendor/markdown" }
