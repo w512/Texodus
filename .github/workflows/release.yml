@@ -1,0 +1,82 @@
+name: Desktop packages
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-packages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check release version
+        shell: bash
+        run: |
+          version=$(awk -F '"' '/^version = /{print $2; exit}' crates/texodus-native/Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag must be v$version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          bash scripts/linux-deps.sh
+          sudo apt-get install -y dpkg-dev desktop-file-utils patchelf
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Stage license notices
+        shell: bash
+        run: |
+          mkdir -p target/notices target/dist
+          cp LICENSE.txt DEPENDENCIES.md assets/licenses/*.txt assets/licenses/{typst,latex-rust}/* target/notices/
+          cp vendor/markdown/license target/notices/Markdown-LICENSE.txt
+          cp vendor/gpui-component/LICENSE-APACHE target/notices/GPUI-Component-LICENSE.txt
+          cp assets/themes/gpui/LICENSE-APACHE target/notices/GPUI-Themes-LICENSE.txt
+      - name: Build and check Debian and AppImage packages
+        if: runner.os == 'Linux'
+        run: bash scripts/package-linux.sh
+      - name: Build and check Windows installer
+        if: runner.os == 'Windows'
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: texodus-${{ runner.os }}
+          path: target/dist/*
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: texodus-*
+          merge-multiple: true
+          path: target/dist
+      - name: Prepare draft for manual publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/draft-release.sh

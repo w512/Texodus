@@ -2,7 +2,7 @@
 
 # Texodus
 
-Texodus is a native Markdown editor for **macOS on Apple Silicon**, written in Rust with GPUI. Write in a single column, preview the finished document, or keep both views in sync as you edit.
+Texodus is a native Markdown editor for **macOS, Windows and Linux**, written in Rust with GPUI. Write in a single column, preview the finished document, or keep both views in sync as you edit.
 
 [Download from GitHub Releases](https://github.com/w512/texodus/releases) · [What's new in 5.0](CHANGELOG.md) · [Build from source](#build-from-source)
 
@@ -10,13 +10,15 @@ Texodus is a native Markdown editor for **macOS on Apple Silicon**, written in R
 
 ## Install
 
-1. Download **Texodus-5.0.0-arm64.dmg** from the releases page. Version 5 requires macOS 12 or later and an Apple Silicon Mac.
-2. Quit Texodus, open the disk image and drag **Texodus.app** to **Applications**.
-3. Eject the image and open Texodus from Applications.
+Download the package for your system from [GitHub Releases](https://github.com/w512/texodus/releases).
 
-**Upgrading from 4.x?** Save your drafts to files before replacing the app. Open your Markdown files directly in version 5. The new editor starts with its own preferences and session. On Windows and Linux, use the [4.6.5 release](https://github.com/w512/texodus/releases/tag/v4.6.5).
+- **macOS 12+ on Apple Silicon** — Open the DMG and drag Texodus to Applications.
+- **Windows x64** — Run the per-user NSIS installer ending in `-x64-setup.exe`. The installer is unsigned.
+- **Linux x86-64** — On Ubuntu 24.04, run `sudo apt install ./Texodus-5.0.0_amd64.deb` or make the AppImage executable with `chmod +x Texodus-5.0.0-x86_64.AppImage` and launch it. Both packages are built on Ubuntu 24.04. Older distributions may lack the required glibc version.
 
-Use **Texodus → Check for Updates…** to check manually. To check once a day, enable **Settings → Files → Automatically check for updates**. You decide when to install an update.
+**Upgrading from 4.x?** Save your drafts to files before replacing the app. Open your Markdown files directly in version 5. The new editor starts with its own preferences and session.
+
+On macOS, use **Texodus → Check for Updates…** to check manually. To check once a day, enable **Settings → Files → Automatically check for updates**. You decide when to install an update.
 
 ## Working with Markdown
 
@@ -48,7 +50,7 @@ Crash recovery also covers untitled drafts. Recovery copies are stored as unencr
 
 ## Build from source
 
-On a Mac with Xcode, the Metal toolchain and rustup installed, clone the repository and run the following commands. The Rust toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml).
+Install rustup and the platform build tools (Xcode with Metal on macOS, Visual Studio C++ Build Tools and Windows SDK on Windows, or the packages in [linux-deps.sh](scripts/linux-deps.sh) on Ubuntu). The Rust toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml).
 
 ```sh
 git clone https://github.com/w512/texodus.git

@@ -1,6 +1,6 @@
-# Releasing Texodus for macOS
+# Releasing Texodus
 
-The release script signs and notarizes the app and disk image, prepares a signed Sparkle feed and tests the result locally. Publication is a separate step.
+GitHub Actions builds Windows and Linux packages. The local macOS release script signs and notarizes the app and disk image, prepares a signed Sparkle feed and tests the result locally. Publication is a separate step.
 
 ## Prepare a build
 
@@ -8,7 +8,27 @@ The release script signs and notarizes the app and disk image, prepares a signed
 2. Update the lockfiles, changelog, screenshots and release notes. Check that the release tag matches the intended version.
 3. Run the tests in [README.md](README.md) on an Apple Silicon Mac with the pinned Rust toolchain, Xcode and Metal installed. Finish the window tests before running the installer checks.
 
-## Signing setup
+## Build Windows and Linux packages
+
+Push the reviewed changes to master and check **Native checks**. To test packaging before tagging, run **Actions → Desktop packages → Run workflow** on master. Download the two workflow artifacts to test on clean x64 machines. Manual runs do not create or modify a release.
+
+After verification, tag the tested commit. For 5.0.0, run:
+
+```sh
+git tag -a v5.0.0 -m "Texodus 5.0.0"
+git push origin refs/tags/v5.0.0
+```
+
+The tag must match the native package version. Both packaging jobs must succeed before the workflow creates a draft with [RELEASE_NOTES.md](RELEASE_NOTES.md). A rerun updates only these four files in the draft and refuses to change a published release.
+
+- `Texodus-5.0.0-x64-setup.exe` (unsigned Windows NSIS installer)
+- `Texodus-5.0.0_amd64.deb`
+- `Texodus-5.0.0-x86_64.AppImage`
+- `SHA256SUMS.txt` for the three packages above
+
+Test installation, opening and saving Markdown, and uninstallation. On Linux, test the AppImage separately. If a job fails, inspect the logs before retrying. Do not publish a partial release.
+
+## macOS signing setup
 
 Use an existing Developer ID Application certificate, the Apple notary credentials for its team and the Sparkle signing key for the public key in `scripts/package-macos.sh`. Keep private keys and account credentials outside the checkout. The Sparkle Keychain account is `dev.texodus.editor`.
 
@@ -19,7 +39,7 @@ xcrun notarytool store-credentials dev.texodus.editor.notary
 
 The second command is needed only when setting up a new Keychain profile. Set `TEXODUS_NOTARY_PROFILE` to use another profile.
 
-## Create the release files
+## Create the macOS files locally
 
 ```sh
 export TEXODUS_SIGN_IDENTITY="<Developer ID Application certificate fingerprint>"
@@ -34,12 +54,12 @@ For additional testing, run `xcrun swift scripts/check-dialogs-macos.swift` from
 
 ## Publish after approval
 
-Use the three files in `target/notary-<build>/assets/`. Do not upload notarization logs, credentials or test archives. For version 5.0.0, use tag `v5.0.0` and the [release notes](RELEASE_NOTES.md).
+Edit the existing draft and attach the three files in `target/notary-<build>/assets/`. Do not upload notarization logs, credentials or test archives. For version 5.0.0, use tag `v5.0.0` and the [release notes](RELEASE_NOTES.md).
 
 - `Texodus-5.0.0-arm64.dmg`
 - `Texodus-5.0.0-arm64.dmg.sha256`
 - `appcast.xml`
 
-Verify the DMG checksum before uploading. The GitHub release must be marked latest for the app's [feed URL](https://github.com/w512/texodus/releases/latest/download/appcast.xml) to resolve to it. Keep the 4.6.5 release available for Windows and Linux.
+Verify the DMG checksum before uploading. The GitHub release must be marked latest for the app's [feed URL](https://github.com/w512/texodus/releases/latest/download/appcast.xml) to resolve to it. Confirm that the draft contains all seven assets before publishing.
 
 After publishing, compare the downloaded files with the local assets. Check installation on a clean Mac and updating from an earlier Sparkle-enabled build. Any change to the disk image requires a new checksum and a newly signed feed.

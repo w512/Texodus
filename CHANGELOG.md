@@ -2,7 +2,7 @@
 
 ## 5.0.0
 
-The first native Rust and GPUI release of Texodus targets macOS 12 and later on Apple Silicon. The desktop app no longer requires a webview or a JavaScript build toolchain.
+The first native Rust and GPUI release of Texodus targets macOS 12 and later on Apple Silicon, Windows x64 and Linux x86-64. The desktop app no longer requires a webview or a JavaScript build toolchain.
 
 ### Writing and navigation
 
@@ -21,11 +21,11 @@ The first native Rust and GPUI release of Texodus targets macOS 12 and later on 
 
 - Restore windows, tabs, selections and scroll positions. Recover unsaved edits and untitled drafts after a crash.
 - Detect external changes and prevent accidental overwrites of a document open in another window.
-- Check for signed updates with Sparkle. Automatic checks are opt-in.
+- Check for signed updates with Sparkle on macOS. Automatic checks are opt-in.
 
 ### Moving from 4.x
 
-Save unsaved documents before installing 5.0.0. Settings and sessions from 4.x are separate. Existing Markdown files open directly. Windows and Linux users can continue with [4.6.5](https://github.com/w512/texodus/releases/tag/v4.6.5).
+Save unsaved documents before installing 5.0.0. Settings and sessions from 4.x are separate. Existing Markdown files open directly.
 
 ## Earlier releases
 
