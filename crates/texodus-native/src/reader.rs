@@ -651,7 +651,7 @@ impl Desk {
             .filter(|s| s.preview)
             .and_then(|s| s.active_block());
         let font = themes::font(self.prefs.preview_font, cx);
-        let size = px(14. * f32::from(self.prefs.preview_zoom) / 100.);
+        let size = px(f32::from(self.prefs.preview_font_size()));
         let leading = relative(f32::from(self.prefs.line_height) / 100.);
         // The list borrows ListState mutably while constructing rows.
         // Measure the pane before its child list enters prepaint.

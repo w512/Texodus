@@ -666,6 +666,39 @@ fn pin_move_reopen_restore_and_preserve_dirty_buffer() {
 }
 
 #[test]
+fn linked_font_sizes_keep_the_independent_preview_setting() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut prefs = Settings::default();
+    assert!(prefs.sync_font_size);
+    prefs.adjust_editor_size(2);
+    assert_eq!((prefs.size, prefs.preview_font_size()), (17, 17));
+    prefs.adjust_preview_size(-1);
+    assert_eq!((prefs.size, prefs.preview_font_size()), (16, 16));
+
+    fs::write(&path, r#"{"size":20,"preview_zoom":125}"#).unwrap();
+    let (mut prefs, warning) = Settings::load(&path);
+    assert!(warning.is_none() && prefs.sync_font_size);
+    assert_eq!(prefs.preview_font_size(), 20);
+    prefs.sync_font_size = false;
+    assert_eq!(prefs.preview_font_size(), 18);
+    prefs.adjust_preview_size(1);
+    prefs.adjust_editor_size(-2);
+    assert_eq!((prefs.size, prefs.preview_font_size()), (18, 19));
+    prefs.sync_font_size = true;
+    prefs.adjust_preview_size(50);
+    assert_eq!((prefs.size, prefs.preview_font_size()), (32, 32));
+    prefs.store(&path).unwrap();
+    let (mut restored, _) = Settings::load(&path);
+    assert_eq!(restored, prefs);
+    restored.sync_font_size = false;
+    assert_eq!(restored.preview_font_size(), 19);
+    restored.adjust_preview_size(-50);
+    assert_eq!(restored.preview_font_size(), 11);
+    assert!(!fs::read_to_string(path).unwrap().contains("preview_zoom"));
+}
+
+#[test]
 fn typography_and_color_preferences_round_trip() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("settings.json");
@@ -673,7 +706,8 @@ fn typography_and_color_preferences_round_trip() {
         scheme: Scheme::KitAyu,
         editor_font: Typeface::Courier,
         preview_font: Typeface::Serif,
-        preview_zoom: 125,
+        preview_size: 18,
+        sync_font_size: false,
         line_height: 180,
         document_width: 760,
         sidebar_width: 315,
@@ -713,8 +747,8 @@ fn typography_and_color_preferences_round_trip() {
         assert_eq!(Settings::load(&path).0.sidebar_width, expected);
     }
     assert_eq!(
-        (s.scheme, s.line_height, s.preview_zoom, s.document_width),
-        (Scheme::Native, 110, 200, 360)
+        (s.scheme, s.line_height, s.preview_size, s.document_width),
+        (Scheme::Native, 110, 28, 360)
     );
 }
 

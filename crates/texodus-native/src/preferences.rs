@@ -311,9 +311,9 @@ impl Preferences {
             Text,
             "text editor font size",
             Self::step(
-                "Editor size",
+                "Editor Font Size",
                 format!("{} px", s.size),
-                |s, v| s.size = (i16::from(s.size) + v).clamp(11, 32) as u8,
+                Settings::adjust_editor_size,
                 cx
             )
         );
@@ -330,11 +330,22 @@ impl Preferences {
         );
         row!(
             Text,
-            "text preview zoom scale",
+            "text preview font size zoom scale",
             Self::step(
-                "Preview zoom",
-                format!("{}%", s.preview_zoom),
-                |s, v| s.preview_zoom = (s.preview_zoom as i16 + v * 5).clamp(75, 200) as u16,
+                "Preview Font Size",
+                format!("{} px", s.preview_font_size()),
+                Settings::adjust_preview_size,
+                cx
+            )
+        );
+        row!(
+            Text,
+            "text sync editor and preview font size",
+            Self::choices(
+                "Sync Editor and Preview Font Size",
+                s.sync_font_size,
+                &toggle,
+                |s, v| s.sync_font_size = v,
                 cx
             )
         );

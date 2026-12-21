@@ -60,7 +60,9 @@ pub struct Settings {
     pub preview_font: Typeface,
     pub line_height: u8,
     pub document_width: u16,
-    pub preview_zoom: u16,
+    /// Independent preview size, retained while the editor and preview are linked.
+    pub preview_size: u8,
+    pub sync_font_size: bool,
     pub smart_typing: bool,
     pub sync: bool,
     pub sidebar: bool,
@@ -83,7 +85,8 @@ impl Default for Settings {
             preview_font: Typeface::System,
             line_height: 160,
             document_width: 0,
-            preview_zoom: 100,
+            preview_size: 15,
+            sync_font_size: true,
             smart_typing: true,
             sync: true,
             sidebar: false,
@@ -100,9 +103,40 @@ impl Settings {
     pub const SIDEBAR_MIN: u16 = 160;
     pub const SIDEBAR_MAX: u16 = 600;
 
+    pub fn preview_font_size(&self) -> u8 {
+        if self.sync_font_size {
+            self.size
+        } else {
+            self.preview_size
+        }
+    }
+
+    pub fn adjust_editor_size(&mut self, delta: i16) {
+        self.size = i16::from(self.size).saturating_add(delta).clamp(11, 32) as u8;
+    }
+
+    pub fn adjust_preview_size(&mut self, delta: i16) {
+        if self.sync_font_size {
+            self.adjust_editor_size(delta);
+        } else {
+            self.preview_size = i16::from(self.preview_size)
+                .saturating_add(delta)
+                .clamp(11, 32) as u8;
+        }
+    }
+
     pub fn load(path: &Path) -> (Self, Option<String>) {
-        let result = fs::read(path)
-            .and_then(|b| serde_json::from_slice::<Self>(&b).map_err(io::Error::other));
+        let result = fs::read(path).and_then(|bytes| {
+            let mut json: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+            // Before font sizes were linked, 100% meant 14 logical pixels.
+            if json.get("preview_size").is_none()
+                && let Some(zoom) = json.get("preview_zoom").and_then(|v| v.as_u64())
+            {
+                json["preview_size"] = ((zoom.clamp(75, 200) * 14 + 50) / 100).into();
+            }
+            serde_json::from_value::<Self>(json).map_err(io::Error::other)
+        });
         match result {
             Ok(mut s) => {
                 s.sidebar_width = s.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX);
@@ -112,7 +146,7 @@ impl Settings {
                 }
                 s.size = s.size.clamp(11, 32);
                 s.line_height = s.line_height.clamp(110, 220);
-                s.preview_zoom = s.preview_zoom.clamp(75, 200);
+                s.preview_size = s.preview_size.clamp(11, 32);
                 if s.document_width != 0 {
                     s.document_width = s.document_width.clamp(360, 1600);
                 }

@@ -290,8 +290,8 @@ impl Desk {
             Light => self.prefs.theme = Appearance::Light,
             Dark => self.prefs.theme = Appearance::Dark,
             System => self.prefs.theme = Appearance::System,
-            Larger => self.prefs.size = (self.prefs.size + 1).min(32),
-            Smaller => self.prefs.size = (self.prefs.size - 1).max(11),
+            Larger => self.prefs.adjust_editor_size(1),
+            Smaller => self.prefs.adjust_editor_size(-1),
         }
         self.changed(previous, w, cx);
     }
@@ -305,7 +305,7 @@ impl Desk {
                     .resume(w, cx);
             }
             if previous.preview_font != self.prefs.preview_font
-                || previous.preview_zoom != self.prefs.preview_zoom
+                || previous.preview_font_size() != self.prefs.preview_font_size()
                 || previous.document_width != self.prefs.document_width
                 || previous.line_height != self.prefs.line_height
             {

@@ -419,10 +419,18 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
                 let frame=h.update(cx,|_,w,_|w.render_to_image().unwrap()).unwrap();
                 let png=root.join("typography.png");
                 cx.background_executor().spawn(async move{frame.save(png).unwrap()}).await;
+                let base=view!(|d,_,_|d.prefs.size);
+                assert!(view!(|d,_,_|d.prefs.sync_font_size));
                 settings_click!(756.,221.);
-                until!(view!(|d,_,_|d.prefs.preview_zoom==105));
+                until!(view!(|d,_,_|d.prefs.size==base+1 && d.prefs.preview_font_size()==base+1));
                 settings_click!(655.,221.);
-                until!(view!(|d,_,_|d.prefs.preview_zoom==100));
+                until!(view!(|d,_,_|d.prefs.size==base));
+                settings_click!(708.,267.);
+                until!(view!(|d,_,_|!d.prefs.sync_font_size));
+                settings_click!(756.,221.);
+                until!(view!(|d,_,_|d.prefs.preview_font_size()==base+1 && d.prefs.size==base));
+                settings_click!(752.,267.);
+                until!(view!(|d,_,_|d.prefs.sync_font_size && d.prefs.preview_font_size()==base));
                 settings_click!(73.,76.);
                 settings_click!(260.,85.);
                 settings_click!(660.,36.);
@@ -447,7 +455,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
                     d.prefs=prefs;
                     d.theme(w,cx);
                 });
-                eprintln!("Settings search / Nord / Catppuccin / independent zoom / 21 light-dark pairs OK");
+                eprintln!("Settings search / Nord / Catppuccin / linked and independent font sizes / 21 light-dark pairs OK");
                 click!(97.,27.); // sidebar toggle in the title bar
                 until!(view!(|d, w, _| d.sidebar_visible(w)));
                 view!(|d, _, _| {
@@ -1135,10 +1143,12 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         pause!(300);
-        let forward=select_preview!(28.,90.);
+        // The text starts at x=27. Scale the selection span with the preview font.
+        let word_end=27.+63.*f32::from(view!(|d,_,_|d.prefs.preview_font_size()))/14.;
+        let forward=select_preview!(28.,word_end);
         capture!("wrapped-selection.png");
         assert_eq!(forward,"DeepSeek");
-        assert_eq!(select_preview!(90.,28.),"DeepSeek");
+        assert_eq!(select_preview!(word_end,28.),"DeepSeek");
         macro_rules! selected_preview {
             () => {view!(|_,w,cx|gpui_component::WindowExt::selected_text(w,cx).trim().to_owned())};
         }
@@ -1183,7 +1193,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(selected_preview!(),all);
         click!(55.,104.);
         assert!(selected_preview!().is_empty());
-        assert_eq!(select_preview!(90.,28.),"DeepSeek");
+        assert_eq!(select_preview!(word_end,28.),"DeepSeek");
         eprintln!("Select All / 221 preview blocks / scroll / menu copy / search focus / clear OK");
         preview_menu!(56.,104.);
         capture!("preview-menu.png");
@@ -1207,7 +1217,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         click!(838.,354.);
         until!(view!(|d,_,_|d.effective_layout()==Layout::Preview));
         pause!(250);
-        assert_eq!(select_preview!(90.,28.),"DeepSeek");
+        assert_eq!(select_preview!(word_end,28.),"DeepSeek");
         eprintln!("Preview context menu / Escape / copy selection, text and Markdown / margin / split OK");
         wheel!(600.,400.,-45.);
         assert_eq!(selected_preview!(),"DeepSeek","partly clipped paragraph");
