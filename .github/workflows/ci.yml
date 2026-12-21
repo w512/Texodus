@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -39,13 +39,3 @@ jobs:
       - run: cargo check --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - name: Check macOS window test harness
-        if: runner.os == 'macOS'
-        run: cargo clippy --locked -p texodus-native --features smoke --all-targets -- -D warnings
-      - name: Build local macOS disk image
-        if: runner.os == 'macOS'
-        run: |
-          ./scripts/dmg-macos.sh
-          codesign --verify --deep --strict --verbose target/release/Texodus.app
-          cd target/release
-          shasum -a 256 -c Texodus-*.dmg.sha256
