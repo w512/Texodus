@@ -114,6 +114,17 @@ pub(crate) fn open_link(url: &str, window: &mut gpui::Window, cx: &mut gpui::App
 }
 
 /// Task callback: the ListItem's starting byte offset and its current checked value.
+/// Text to mark over the rendered content, such as search results.
+pub struct TextMarks {
+    /// Byte ranges to mark in one run of rendered text.
+    pub find: Box<dyn Fn(&str) -> Vec<std::ops::Range<usize>>>,
+    pub color: gpui::Hsla,
+    /// The current mark, counted from the start of the view, and its color.
+    pub active: Option<(usize, gpui::Hsla)>,
+    /// Receives the window bounds of the current mark on every paint.
+    pub on_active: Box<dyn Fn(gpui::Bounds<gpui::Pixels>, &mut Window, &mut App)>,
+}
+
 pub type TaskHandlerFn = dyn Fn(usize, bool, &mut Window, &mut App) + Send + Sync;
 /// Applications may resolve every Markdown image to validated, local image bytes.
 pub struct ImageHandler(

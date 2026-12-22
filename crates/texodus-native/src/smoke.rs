@@ -1529,6 +1529,28 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert!(found.0&&found.2==Some(0),"{found:?}");
         assert!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>0));
         capture!("preview-search.png");
+        // A match deep inside one tall block and one in the last block become visible.
+        let deep_text=format!("{}\n\n```\n{}needle one\n{}```\n\n{}\n\n> links in the **desc**needleiption\n","Intro.\n\n".repeat(30),"line\n".repeat(150),"line\n".repeat(80),"Outro.\n\n".repeat(3));
+        source!(&deep_text,0..0);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
+        // Replacing the text moved the focus to the hidden editor.
+        view!(|d,w,cx|d.find(w,cx));
+        view!(|d,w,cx|{
+            d.writing.search.as_ref().unwrap().input.update(cx,|s,cx|s.set_value("needle",w,cx));
+            d.search_matches(w,cx);
+        });
+        until!(view!(|d,_,_|d.writing.search.as_ref().is_some_and(|s|s.matches.len()==2)));
+        key!("enter");
+        until!(view!(|d,_,_|!d.writing.search.as_ref().unwrap().reveal.get()));
+        pause!(200);
+        let at=view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top());
+        assert!(at.item_ix==30&&at.offset_in_item>px(1000.),"{at:?}");
+        capture!("preview-search-deep.png");
+        key!("enter");
+        until!(view!(|d,_,_|!d.writing.search.as_ref().unwrap().reveal.get()));
+        capture!("preview-search-last.png");
+        source!(&long,0..0);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         key!("escape");
         view!(|d,w,cx|d.jump_slug("цвета-1",w,cx));
         assert!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>0));

@@ -652,6 +652,17 @@ impl Desk {
             .as_ref()
             .filter(|s| s.preview)
             .and_then(|s| s.active_block());
+        let marks = self
+            .writing
+            .search
+            .as_ref()
+            .filter(|s| s.preview)
+            .and_then(|s| Some((s.matcher.clone()?, s.active_mark(), s.reveal.clone())));
+        let accent = palette::accent(
+            self.prefs.scheme == texodus_core::settings::Scheme::Native,
+            cx,
+        );
+        let scroll = pane.scroll.clone();
         let font = themes::font(self.prefs.preview_font, cx);
         let size = px(f32::from(self.prefs.preview_font_size()));
         let leading = relative(f32::from(self.prefs.line_height) / 100.);
@@ -732,6 +743,22 @@ impl Desk {
             })
             .selectable(true)
             .scrollable(false)
+            .marks(marks.clone().map(|(matcher, active, reveal)| {
+                let scroll = scroll.clone();
+                gpui_component::text::TextMarks {
+                    find: Box::new(move |text| matcher.ranges(text)),
+                    color: accent.opacity(0.2),
+                    active: active
+                        .filter(|_| selected == Some(i))
+                        .map(|ix| (ix, accent.opacity(0.5))),
+                    on_active: Box::new(move |mark, w, cx| {
+                        if reveal.take() {
+                            let scroll = scroll.clone();
+                            w.defer(cx, move |w, _| reveal_mark(mark, &scroll, w));
+                        }
+                    }),
+                }
+            }))
             .on_task_toggle(move |local, checked, w, cx| {
                 if let Some(task) = tasks.iter().find(|t| t.item == base + local) {
                     windows::task(stamp, task.item, checked, w, cx)
@@ -807,6 +834,16 @@ impl Desk {
             .w_full(),
         );
         self.preview_panel(body, cx)
+    }
+}
+
+/// Scroll so that the search bar and the pane edges do not cover a match.
+fn reveal_mark(mark: Bounds<Pixels>, scroll: &ListState, w: &mut Window) {
+    let view = scroll.viewport_bounds();
+    let top = view.top() + px(100.).min(view.size.height / 3.);
+    if mark.top() < top || mark.bottom() > view.bottom() - px(20.) {
+        scroll.scroll_by(mark.top() - top);
+        w.refresh();
     }
 }
 

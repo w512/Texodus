@@ -38,6 +38,19 @@ pub(crate) fn expression(query: &str, o: Options) -> Result<regex::Regex, String
         Ok(regex)
     }
 }
+/// Finds the places of a query in separate pieces of text.
+pub struct Matcher(regex::Regex);
+impl Matcher {
+    pub fn new(query: &str, options: Options) -> Option<Self> {
+        (!query.is_empty())
+            .then(|| expression(query, options).ok())
+            .flatten()
+            .map(Self)
+    }
+    pub fn ranges(&self, text: &str) -> Vec<Range<usize>> {
+        self.0.find_iter(text).map(|m| m.range()).collect()
+    }
+}
 /// The match to use first when none is selected: at `start` or after it, wrapping around.
 pub fn at_or_after(matches: &[Match], start: usize) -> Option<usize> {
     let ix = matches.partition_point(|m| m.range.start < start);

@@ -72,6 +72,7 @@ PreparedMarkdown assumes the caller has applied its content policy. The generic 
 ## Additions after Texodus 5.0.0
 
 - InputState::index_for_mouse_position is public, so files dropped on the editor are inserted at the pointer.
+- TextView::marks paints search results over rendered text without touching the selection, and reports the bounds of the current one.
 
 ## Maintenance and verification
 

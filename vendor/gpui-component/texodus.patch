@@ -463,7 +463,7 @@
 +}
 --- a/crates/ui/src/text/mod.rs
 +++ b/crates/ui/src/text/mod.rs
-@@ -101,3 +101,46 @@
+@@ -101,3 +101,57 @@
          }
      }
  }
@@ -480,6 +480,17 @@
 +}
 +
 +/// Task callback: the ListItem's starting byte offset and its current checked value.
++/// Text to mark over the rendered content, such as search results.
++pub struct TextMarks {
++    /// Byte ranges to mark in one run of rendered text.
++    pub find: Box<dyn Fn(&str) -> Vec<std::ops::Range<usize>>>,
++    pub color: gpui::Hsla,
++    /// The current mark, counted from the start of the view, and its color.
++    pub active: Option<(usize, gpui::Hsla)>,
++    /// Receives the window bounds of the current mark on every paint.
++    pub on_active: Box<dyn Fn(gpui::Bounds<gpui::Pixels>, &mut Window, &mut App)>,
++}
++
 +pub type TaskHandlerFn = dyn Fn(usize, bool, &mut Window, &mut App) + Send + Sync;
 +/// Applications may resolve every Markdown image to validated, local image bytes.
 +pub struct ImageHandler(
@@ -512,6 +523,19 @@
 +}
 --- a/crates/ui/src/text/inline.rs
 +++ b/crates/ui/src/text/inline.rs
+@@ -7,9 +7,9 @@
+ 
+ use gpui::{
+     App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId, GlobalElementId, Half,
+-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton,
+-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText,
+-    TextLayout, Window, point, px, quad,
++    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
++    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
++    StyledText, TextLayout, Window, point, px, quad,
+ };
+ 
+ use crate::{
 @@ -97,6 +97,24 @@
          });
      }
@@ -638,15 +662,23 @@
          }
  
          if let Some(current) = current_bounds {
-@@ -238,6 +221,7 @@
+@@ -236,20 +219,27 @@
+         line_bounds
+     }
  
-     /// Paint the selection background.
+-    /// Paint the selection background.
++    /// Paint a background over the selected or marked text.
      fn paint_selection(
 +        &self,
          selection: &Selection,
          text_layout: &TextLayout,
          bounds: &Bounds<Pixels>,
-@@ -249,7 +233,13 @@
++        color: Hsla,
+         window: &mut Window,
+-        cx: &mut App,
+     ) {
+         let mut start = selection.start;
+         let mut end = selection.end;
          if end < start {
              std::mem::swap(&mut start, &mut end);
          }
@@ -661,7 +693,78 @@
              return;
          };
          let Some(end_position) = text_layout.position_for_index(end) else {
-@@ -398,8 +388,38 @@
+@@ -264,7 +254,7 @@
+                     point(end_position.x, end_position.y + line_height),
+                 ),
+                 px(0.),
+-                cx.theme().selection,
++                color,
+                 Edges::default(),
+                 gpui::transparent_black(),
+                 BorderStyle::default(),
+@@ -276,7 +266,7 @@
+                     point(bounds.right(), start_position.y + line_height),
+                 ),
+                 px(0.),
+-                cx.theme().selection,
++                color,
+                 Edges::default(),
+                 gpui::transparent_black(),
+                 BorderStyle::default(),
+@@ -289,7 +279,7 @@
+                         point(bounds.right(), end_position.y),
+                     ),
+                     px(0.),
+-                    cx.theme().selection,
++                    color,
+                     Edges::default(),
+                     gpui::transparent_black(),
+                     BorderStyle::default(),
+@@ -302,13 +292,42 @@
+                     point(end_position.x, end_position.y + line_height),
+                 ),
+                 px(0.),
+-                cx.theme().selection,
++                color,
+                 Edges::default(),
+                 gpui::transparent_black(),
+                 BorderStyle::default(),
+             ));
+         }
+     }
++
++    fn paint_marks(
++        &self,
++        text_layout: &TextLayout,
++        bounds: &Bounds<Pixels>,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        let Some(view) = GlobalState::global(cx).text_view_state().cloned() else {
++            return;
++        };
++        let Some(marks) = view.read(cx).marks.clone() else {
++            return;
++        };
++        for range in (marks.find)(&self.text) {
++            let painted = &view.read(cx).marks_painted;
++            let ix = painted.replace(painted.get() + 1);
++            let active = marks.active.filter(|(active, _)| *active == ix);
++            let color = active.map_or(marks.color, |(_, color)| color);
++            let start = range.start;
++            self.paint_selection(&range.into(), text_layout, bounds, color, window);
++            if active.is_some()
++                && let Some(c) = self.text.get(start..).and_then(|text| text.chars().next())
++                && let Some(cell) = Self::character_bounds(text_layout, start, c)
++            {
++                (marks.on_active)(cell, window, cx);
++            }
++        }
++    }
+ }
+ 
+ impl IntoElement for Inline {
+@@ -398,8 +417,38 @@
              .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
  
          // layout selections
@@ -702,12 +805,15 @@
  
          state.selection = selection;
  
-@@ -414,16 +434,12 @@
+@@ -413,17 +462,15 @@
+             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
          }
  
++        self.paint_marks(&text_layout, &bounds, window, cx);
          if let Some(selection) = &state.selection {
 -            Self::paint_selection(selection, &text_layout, &bounds, window, cx);
-+            self.paint_selection(selection, &text_layout, &bounds, window, cx);
++            let color = cx.theme().selection;
++            self.paint_selection(selection, &text_layout, &bounds, color, window);
          }
  
          if is_selectable {
@@ -721,7 +827,7 @@
                  crate::Root::register_selectable_text_inline(
                      &text_view_state,
                      text_bounds,
-@@ -522,7 +538,7 @@
+@@ -522,7 +569,7 @@
                      {
                          window.end_text_selection(cx);
                          cx.stop_propagation();
@@ -1149,16 +1255,19 @@
      pub(super) focus_handle: FocusHandle,
      pub(super) entity_id: gpui::EntityId,
      pub(super) list_state: ListState,
-@@ -62,6 +78,8 @@
+@@ -62,6 +78,11 @@
      pub(super) text_view_style: TextViewStyle,
      pub(super) code_block_actions: Option<std::sync::Arc<CodeBlockActionsFn>>,
      pub(super) markdown_extensions: Arc<MarkdownExtensions>,
 +    pub(super) task_handler: Option<Arc<super::TaskHandlerFn>>,
++    pub(super) marks: Option<std::rc::Rc<super::TextMarks>>,
++    /// Marks painted so far in this frame.
++    pub(super) marks_painted: std::cell::Cell<usize>,
 +    prepared: Option<Arc<PreparedMarkdown>>,
  
      pub(super) is_selecting: bool,
      multi_click_selection: Option<TextViewMultiClickSelection>,
-@@ -131,6 +149,7 @@
+@@ -131,6 +152,7 @@
          let _parse_task = cx.background_spawn(UpdateFuture::new(format, rx, tx_result));
  
          let mut this = Self {
@@ -1166,19 +1275,23 @@
              focus_handle,
              entity_id,
              bounds: Bounds::default(),
-@@ -147,6 +166,8 @@
+@@ -147,6 +169,10 @@
              text_view_style: TextViewStyle::default(),
              code_block_actions: None,
              markdown_extensions: Arc::default(),
 +            task_handler: None,
++            marks: None,
++            marks_painted: Default::default(),
 +            prepared: None,
              is_selecting: false,
              auto_scroll: AutoScroll::default(),
              parsed_content: Default::default(),
-@@ -162,6 +183,22 @@
+@@ -160,6 +186,22 @@
+         };
+         this.increment_update(&text, false, cx);
          this
-     }
- 
++    }
++
 +    pub(super) fn set_prepared(&mut self, prepared: Arc<PreparedMarkdown>, cx: &mut Context<Self>) {
 +        if self
 +            .prepared
@@ -1193,12 +1306,10 @@
 +        self.prepared = Some(prepared);
 +        self.reset_selection();
 +        cx.notify();
-+    }
-+
+     }
+ 
      /// Get the text content.
-     pub(crate) fn source(&self) -> SharedString {
-         self.parsed_content.document.source.clone()
-@@ -396,7 +433,7 @@
+@@ -396,7 +438,7 @@
      pub(super) fn on_action_select_all(
          &mut self,
          _: &SelectAll,
@@ -1207,7 +1318,7 @@
          cx: &mut Context<Self>,
      ) {
          if !self.selectable {
-@@ -404,6 +441,11 @@
+@@ -404,6 +446,11 @@
              return;
          }
  
@@ -1219,7 +1330,7 @@
          self.select_all(cx);
      }
  
-@@ -443,6 +485,7 @@
+@@ -443,6 +490,7 @@
          let mut node_cx = self.parsed_content.node_cx.clone();
  
          node_cx.code_block_actions = self.code_block_actions.clone();
@@ -1229,39 +1340,43 @@
  
 --- a/crates/ui/src/text/text_view.rs
 +++ b/crates/ui/src/text/text_view.rs
-@@ -47,6 +47,8 @@
+@@ -47,6 +47,9 @@
      scrollable: bool,
      code_block_actions: Option<Arc<CodeBlockActionsFn>>,
      markdown_extensions: Arc<MarkdownExtensions>,
 +    prepared: Option<Arc<super::PreparedMarkdown>>,
 +    task_handler: Option<Arc<super::TaskHandlerFn>>,
++    marks: Option<std::rc::Rc<super::TextMarks>>,
  }
  
  /// A plugin that can configure a [`TextView`].
-@@ -86,6 +88,8 @@
+@@ -86,6 +89,9 @@
              scrollable: false,
              code_block_actions: None,
              markdown_extensions: Arc::default(),
 +            prepared: None,
 +            task_handler: None,
++            marks: None,
          }
      }
  
-@@ -102,6 +106,8 @@
+@@ -102,6 +108,9 @@
              scrollable: false,
              code_block_actions: None,
              markdown_extensions: Arc::default(),
 +            prepared: None,
 +            task_handler: None,
++            marks: None,
          }
      }
  
-@@ -118,9 +124,27 @@
+@@ -118,9 +127,34 @@
              scrollable: false,
              code_block_actions: None,
              markdown_extensions: Arc::default(),
 +            prepared: None,
 +            task_handler: None,
++            marks: None,
          }
      }
  
@@ -1281,21 +1396,28 @@
 +        self
 +    }
 +
++    /// Mark parts of the rendered text without changing the content or selection.
++    pub fn marks(mut self, marks: Option<super::TextMarks>) -> Self {
++        self.marks = marks.map(std::rc::Rc::new);
++        self
++    }
++
      /// Set [`TextViewStyle`].
      pub fn style(mut self, style: TextViewStyle) -> Self {
          self.text_view_style = style;
-@@ -278,6 +302,10 @@
+@@ -278,6 +312,11 @@
  
          state.update(cx, |state, cx| {
              state.code_block_actions = self.code_block_actions.clone();
 +            state.task_handler = self.task_handler.clone();
++            state.marks = self.marks.clone();
 +            if let Some(prepared) = &self.prepared {
 +                state.set_prepared(prepared.clone(), cx);
 +            }
              state.set_markdown_extensions(self.markdown_extensions.clone(), cx);
              state.selectable = self.selectable;
              state.scrollable = self.scrollable;
-@@ -345,11 +373,44 @@
+@@ -345,11 +384,45 @@
              crate::Root::register_selectable_text_view(state, hitbox, window, cx);
          }
  
@@ -1320,6 +1442,7 @@
 +                    view.has_view_selection(),
 +                ));
 +        }
++        state.read(cx).marks_painted.set(0);
          GlobalState::global_mut(cx)
              .text_view_state_stack
              .push(state.clone());
@@ -1340,7 +1463,7 @@
      }
  }
  
-@@ -460,7 +521,7 @@
+@@ -460,7 +533,7 @@
              "unloaded inline image fallback should stay generic and compact"
          );
      }

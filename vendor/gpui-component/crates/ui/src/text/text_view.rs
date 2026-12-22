@@ -49,6 +49,7 @@ pub struct TextView {
     markdown_extensions: Arc<MarkdownExtensions>,
     prepared: Option<Arc<super::PreparedMarkdown>>,
     task_handler: Option<Arc<super::TaskHandlerFn>>,
+    marks: Option<std::rc::Rc<super::TextMarks>>,
 }
 
 /// A plugin that can configure a [`TextView`].
@@ -90,6 +91,7 @@ impl TextView {
             markdown_extensions: Arc::default(),
             prepared: None,
             task_handler: None,
+            marks: None,
         }
     }
 
@@ -108,6 +110,7 @@ impl TextView {
             markdown_extensions: Arc::default(),
             prepared: None,
             task_handler: None,
+            marks: None,
         }
     }
 
@@ -126,6 +129,7 @@ impl TextView {
             markdown_extensions: Arc::default(),
             prepared: None,
             task_handler: None,
+            marks: None,
         }
     }
 
@@ -142,6 +146,12 @@ impl TextView {
         handler: impl Fn(usize, bool, &mut Window, &mut App) + Send + Sync + 'static,
     ) -> Self {
         self.task_handler = Some(Arc::new(handler));
+        self
+    }
+
+    /// Mark parts of the rendered text without changing the content or selection.
+    pub fn marks(mut self, marks: Option<super::TextMarks>) -> Self {
+        self.marks = marks.map(std::rc::Rc::new);
         self
     }
 
@@ -303,6 +313,7 @@ impl Element for TextView {
         state.update(cx, |state, cx| {
             state.code_block_actions = self.code_block_actions.clone();
             state.task_handler = self.task_handler.clone();
+            state.marks = self.marks.clone();
             if let Some(prepared) = &self.prepared {
                 state.set_prepared(prepared.clone(), cx);
             }
@@ -394,6 +405,7 @@ impl Element for TextView {
                     view.has_view_selection(),
                 ));
         }
+        state.read(cx).marks_painted.set(0);
         GlobalState::global_mut(cx)
             .text_view_state_stack
             .push(state.clone());

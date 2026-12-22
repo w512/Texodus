@@ -13,6 +13,9 @@ pub(super) struct Search {
     pub(super) replacement: Entity<InputState>,
     pub(super) matches: Vec<Match>,
     preview_blocks: Vec<usize>,
+    pub(super) matcher: Option<std::rc::Rc<search::Matcher>>,
+    /// Scroll the current match into view when the preview paints it.
+    pub(super) reveal: std::rc::Rc<std::cell::Cell<bool>>,
     pub preview: bool,
     pub selected: Option<usize>,
     pub(super) options: Options,
@@ -32,6 +35,12 @@ impl Search {
     pub(super) fn active_block(&self) -> Option<usize> {
         self.selected
             .and_then(|i| self.preview_blocks.get(i).copied())
+    }
+    /// The number of the current match inside its preview block.
+    pub(super) fn active_mark(&self) -> Option<usize> {
+        let ix = self.selected?;
+        let block = self.preview_blocks.get(ix)?;
+        Some(ix - self.preview_blocks.partition_point(|b| b < block))
     }
 }
 impl Desk {
@@ -71,6 +80,8 @@ impl Desk {
             replacement,
             matches: vec![],
             preview_blocks: vec![],
+            matcher: None,
+            reveal: Default::default(),
             preview: self.effective_layout() == Layout::Preview,
             selected: None,
             options: Options::default(),
@@ -113,6 +124,7 @@ impl Desk {
         s.pending = None;
         s.selected = None;
         s.matches.clear();
+        s.matcher = None;
         s.result_stamp = None;
         s.error = None;
         s.replacing = false;
@@ -123,6 +135,7 @@ impl Desk {
             s.options,
             s.preview,
         );
+        let matcher_query = preview.then(|| query.clone());
         let doc = self.tabs.current();
         let stamp = doc.stamp;
         let text = doc.view.input.read(cx).text().clone();
@@ -188,6 +201,9 @@ impl Desk {
                         s.matches = found.matches;
                         s.limited = found.limited;
                         s.preview_blocks = mapping;
+                        s.matcher = matcher_query
+                            .and_then(|q| search::Matcher::new(&q, options))
+                            .map(Into::into);
                     }
                     Err(error) => s.error = Some(error),
                 }
@@ -260,10 +276,19 @@ impl Desk {
         };
         s.selected = Some(ix);
         if s.preview {
-            self.tabs.current().view.scroll.scroll_to(ListOffset {
-                item_ix: s.preview_blocks[ix],
-                offset_in_item: px(0.),
-            });
+            // Painting the match then corrects the position inside a tall block.
+            s.reveal.set(true);
+            let block = s.preview_blocks[ix];
+            let scroll = &self.tabs.current().view.scroll;
+            let visible = scroll
+                .bounds_for_item(block)
+                .is_some_and(|b| b.intersects(&scroll.viewport_bounds()));
+            if !visible {
+                scroll.scroll_to(ListOffset {
+                    item_ix: block,
+                    offset_in_item: px(0.),
+                });
+            }
         } else {
             let range = s.matches[ix].range.clone();
             let field = s.input.focus_handle(cx);

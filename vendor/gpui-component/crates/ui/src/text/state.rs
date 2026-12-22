@@ -79,6 +79,9 @@ pub struct TextViewState {
     pub(super) code_block_actions: Option<std::sync::Arc<CodeBlockActionsFn>>,
     pub(super) markdown_extensions: Arc<MarkdownExtensions>,
     pub(super) task_handler: Option<Arc<super::TaskHandlerFn>>,
+    pub(super) marks: Option<std::rc::Rc<super::TextMarks>>,
+    /// Marks painted so far in this frame.
+    pub(super) marks_painted: std::cell::Cell<usize>,
     prepared: Option<Arc<PreparedMarkdown>>,
 
     pub(super) is_selecting: bool,
@@ -167,6 +170,8 @@ impl TextViewState {
             code_block_actions: None,
             markdown_extensions: Arc::default(),
             task_handler: None,
+            marks: None,
+            marks_painted: Default::default(),
             prepared: None,
             is_selecting: false,
             auto_scroll: AutoScroll::default(),

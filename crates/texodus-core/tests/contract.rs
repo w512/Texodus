@@ -1253,6 +1253,27 @@ fn whole_word_regex_tries_every_alternative() {
     assert!(s::find("ab", "a)(b", o, "").is_err());
 }
 #[test]
+fn preview_matcher_finds_places_inside_words() {
+    use texodus_core::search::{Matcher, Options};
+    let options = Options::default();
+    let matcher = Matcher::new("script", options).unwrap();
+    let text = "Сценарий: description, SCRIPT";
+    let found = matcher.ranges(text);
+    assert_eq!(
+        found.into_iter().map(|r| &text[r]).collect::<Vec<_>>(),
+        ["script", "SCRIPT"]
+    );
+    let words = Matcher::new(
+        "script",
+        Options {
+            whole_word: true,
+            ..options
+        },
+    );
+    assert_eq!(words.unwrap().ranges(text).len(), 1);
+    assert!(Matcher::new("", options).is_none());
+}
+#[test]
 fn project_search_reads_open_edits_and_reports_places() {
     use texodus_core::{project_search as ps, search::Options};
     let dir = tempdir().unwrap();

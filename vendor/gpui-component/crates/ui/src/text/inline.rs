@@ -7,9 +7,9 @@ use std::{
 
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Edges, Element, ElementId, GlobalElementId, Half,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText,
-    TextLayout, Window, point, px, quad,
+    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
+    StyledText, TextLayout, Window, point, px, quad,
 };
 
 use crate::{
@@ -219,14 +219,14 @@ impl Inline {
         line_bounds
     }
 
-    /// Paint the selection background.
+    /// Paint a background over the selected or marked text.
     fn paint_selection(
         &self,
         selection: &Selection,
         text_layout: &TextLayout,
         bounds: &Bounds<Pixels>,
+        color: Hsla,
         window: &mut Window,
-        cx: &mut App,
     ) {
         let mut start = selection.start;
         let mut end = selection.end;
@@ -254,7 +254,7 @@ impl Inline {
                     point(end_position.x, end_position.y + line_height),
                 ),
                 px(0.),
-                cx.theme().selection,
+                color,
                 Edges::default(),
                 gpui::transparent_black(),
                 BorderStyle::default(),
@@ -266,7 +266,7 @@ impl Inline {
                     point(bounds.right(), start_position.y + line_height),
                 ),
                 px(0.),
-                cx.theme().selection,
+                color,
                 Edges::default(),
                 gpui::transparent_black(),
                 BorderStyle::default(),
@@ -279,7 +279,7 @@ impl Inline {
                         point(bounds.right(), end_position.y),
                     ),
                     px(0.),
-                    cx.theme().selection,
+                    color,
                     Edges::default(),
                     gpui::transparent_black(),
                     BorderStyle::default(),
@@ -292,11 +292,40 @@ impl Inline {
                     point(end_position.x, end_position.y + line_height),
                 ),
                 px(0.),
-                cx.theme().selection,
+                color,
                 Edges::default(),
                 gpui::transparent_black(),
                 BorderStyle::default(),
             ));
+        }
+    }
+
+    fn paint_marks(
+        &self,
+        text_layout: &TextLayout,
+        bounds: &Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(view) = GlobalState::global(cx).text_view_state().cloned() else {
+            return;
+        };
+        let Some(marks) = view.read(cx).marks.clone() else {
+            return;
+        };
+        for range in (marks.find)(&self.text) {
+            let painted = &view.read(cx).marks_painted;
+            let ix = painted.replace(painted.get() + 1);
+            let active = marks.active.filter(|(active, _)| *active == ix);
+            let color = active.map_or(marks.color, |(_, color)| color);
+            let start = range.start;
+            self.paint_selection(&range.into(), text_layout, bounds, color, window);
+            if active.is_some()
+                && let Some(c) = self.text.get(start..).and_then(|text| text.chars().next())
+                && let Some(cell) = Self::character_bounds(text_layout, start, c)
+            {
+                (marks.on_active)(cell, window, cx);
+            }
         }
     }
 }
@@ -433,8 +462,10 @@ impl Element for Inline {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
         }
 
+        self.paint_marks(&text_layout, &bounds, window, cx);
         if let Some(selection) = &state.selection {
-            self.paint_selection(selection, &text_layout, &bounds, window, cx);
+            let color = cx.theme().selection;
+            self.paint_selection(selection, &text_layout, &bounds, color, window);
         }
 
         if is_selectable {
