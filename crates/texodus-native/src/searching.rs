@@ -247,12 +247,19 @@ impl Desk {
                     (i + 1) % count
                 }
             }
-            None => {
+            // Start from what the user is looking at.
+            None if s.preview => {
+                let top = self.tabs.current().view.scroll.logical_scroll_top().item_ix;
+                let ix = s.preview_blocks.partition_point(|&block| block < top);
                 if back {
-                    count - 1
+                    (ix + count - 1) % count
                 } else {
-                    0
+                    ix % count
                 }
+            }
+            None => {
+                let selection = self.tabs.current().view.input.read(cx).selected_range();
+                search::beside(&s.matches, &selection, back).unwrap_or(0)
             }
         };
         s.selected = Some(ix);
@@ -288,7 +295,11 @@ impl Desk {
         if s.replacing || s.result_stamp != Some(self.tabs.current().stamp) {
             return;
         }
-        let Some(found) = s.matches.get(s.selected.unwrap_or(0)).cloned() else {
+        let ix = s.selected.or_else(|| {
+            let selection = self.tabs.current().view.input.read(cx).selected_range();
+            search::at_or_after(&s.matches, selection.start)
+        });
+        let Some(found) = ix.and_then(|ix| s.matches.get(ix)).cloned() else {
             return;
         };
         let focus = s.replacement.focus_handle(cx);

@@ -2,10 +2,14 @@
 //! Parent directories survive atomic replacement of individual documents.
 use super::*;
 use notify::{RecursiveMode, Watcher};
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 use texodus_core::{
     files::Hash,
     session::{self, Session},
+    workspace::relevant,
 };
 type Copies = Vec<(Hash, gpui_component::input::Rope)>;
 
@@ -46,6 +50,7 @@ impl Profile {
                 let _ = events_tx.try_send(Signal::Error(msg));
             };
             let mut project_root = None;
+            let expanded = Arc::new(Mutex::new(HashSet::new()));
             let mut project_watcher = None;
             let mut last_settings = None;
             let mut settings_checked = false;
@@ -64,14 +69,24 @@ impl Profile {
                     }
                     Work::Update(p, s, c) => (p, *s, c),
                 };
+                *expanded.lock().unwrap() = session.workspace.expanded.iter().cloned().collect();
                 if project_root != session.workspace.root {
                     project_watcher = None;
                     project_root = session.workspace.root.clone();
                     if let Some(root) = &project_root {
                         let out = events_tx.clone();
+                        let (folder, expanded) = (root.clone(), expanded.clone());
                         match notify::recommended_watcher(
                             move |event: notify::Result<notify::Event>| {
-                                if event.is_ok_and(|e| !e.kind.is_access()) {
+                                if event.is_ok_and(|e| {
+                                    let expanded = expanded.lock().unwrap();
+                                    e.need_rescan()
+                                        || !e.kind.is_access()
+                                            && (e.paths.is_empty()
+                                                || e.paths
+                                                    .iter()
+                                                    .any(|p| relevant(&folder, &expanded, p)))
+                                }) {
                                     _ = out.try_send(Signal::Tree);
                                 }
                             },

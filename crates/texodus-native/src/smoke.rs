@@ -926,6 +926,25 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
             d.open(Some(beta.clone()),w,cx)
         });
         until!(!other!(|d:&mut Desk,_:&mut Window,_:&mut Context<Desk>|d.busy));
+        let notice=root.join("notice.md");
+        fs::write(&notice,"one").unwrap();
+        view!(|d,w,cx|d.open(Some(notice.clone()),w,cx));
+        until!(view!(|d,_,_|!d.busy&&d.tabs.current().title()=="notice.md"));
+        view!(|d,w,cx|{
+            d.tabs.current().view.input.update(cx,|s,cx|s.replace_text_in_range(None,"more ",w,cx));
+        });
+        until!(view!(|d,_,_|d.tabs.current().dirty()));
+        view!(|d,w,cx|{
+            d.message=Some("Recovered".into());
+            d.auto_save(d.tabs.active,w,cx);
+        });
+        until!(view!(|d,_,_|!d.busy));
+        assert_eq!(fs::read_to_string(&notice).unwrap(),"more one");
+        assert_eq!(view!(|d,_,_|d.message.take()).as_deref(),Some("Recovered"));
+        view!(|d,w,cx|d.close(false,w,cx));
+        until!(view!(|d,_,_|!d.busy&&d.tabs.current().title()!="notice.md"));
+        view!(|d,w,cx|d.activate(alpha_id,w,cx));
+        eprintln!("Auto Save keeps the current message OK");
         // Quit must see a reload in progress, or it would wait forever for this window.
         other!(|d:&mut Desk,w:&mut Window,cx:&mut Context<Desk>|{
             assert!(!windows::any_busy(cx));
@@ -1354,8 +1373,19 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         until!(text!()=="a bb bb");
         key!("escape");key!("cmd-z");assert_eq!(text!(),"a bb a");
         key!("cmd-z");assert_eq!(text!(),"a a a");
+        source!("a a a",2..2);
+        key!("cmd-f");
+        view!(|d,w,cx|{
+            d.writing.search.as_ref().unwrap().input.update(cx,|s,cx|s.set_value("a",w,cx));
+            d.search_matches(w,cx);
+        });
+        until!(view!(|d,_,_|d.writing.search.as_ref().is_some_and(|s|s.matches.len()==3)));
+        key!("enter");
+        assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).selected_range()),2..3);
+        key!("escape");
+        eprintln!("Search starts from the cursor OK");
         eprintln!("Replace One advances from a middle match / each replacement has separate Undo OK");
-        let markdown="# Цвета\n\nСиний #38bdf8, акцент #f80, прозрачный #1234.\n\n## Пример\n\n~~~python\ndef greet(name):\n    return f'Hello {name}'\n~~~\n\n## Цвета\n\nТекст внизу.\n";
+        let markdown="# Цвета\n\nСиний #38bdf8, акцент #ff8800, номер задачи #333.\n\n## Пример\n\n~~~python\ndef greet(name):\n    return f'Hello {name}'\n~~~\n\n## Цвета\n\nТекст внизу.\n";
         source!(markdown,0..0);
         view!(|d,w,cx|d.run(Op::Format(F::Toc),w,cx));
         let with_toc=text!();

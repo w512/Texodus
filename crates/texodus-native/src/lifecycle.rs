@@ -150,15 +150,17 @@ impl Desk {
                 let batch =
                     std::iter::once(first).chain(std::iter::from_fn(|| events.try_recv().ok()));
                 let Ok(probes) = this.update_in(cx, |desk, _, cx| {
+                    let mut tree = false;
                     for signal in batch {
-                        if matches!(signal, Signal::Tree) {
-                            desk.scan_folder(true, cx);
-                            desk.refresh_resources(cx);
-                        }
+                        tree |= matches!(signal, Signal::Tree);
                         if let Signal::Error(error) = signal {
                             desk.message = Some(error);
                             cx.notify()
                         }
+                    }
+                    if tree {
+                        desk.scan_folder(true, cx);
+                        desk.refresh_resources(cx);
                     }
                     if desk.busy {
                         desk.profile.check();

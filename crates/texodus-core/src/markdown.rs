@@ -82,6 +82,59 @@ pub fn fenced(s: &str, at: usize) -> bool {
     }
     fence.is_some()
 }
+/// Remove the markers between separately formatted parts. `inner` lies between the
+/// outermost markers. Returns `None` unless it closes and reopens the format.
+fn join_parts(inner: &str, before: &str, after: &str) -> Option<String> {
+    // A longer or shorter run of the same character is a different format.
+    let run = before
+        .chars()
+        .next()
+        .filter(|&c| before.chars().all(|x| x == c));
+    let mut output = String::new();
+    let (mut last, mut at, mut open) = (0, 0, true);
+    loop {
+        let marker = if open { after } else { before };
+        let Some(start) = inner[at..].find(marker).map(|i| at + i) else {
+            break;
+        };
+        let mut end = start + marker.len();
+        if let Some(c) = run {
+            end = inner.len() - inner[start..].trim_start_matches(c).len();
+        }
+        at = end;
+        let escaped = marker != "\x60" && inner[..start].ends_with('\\');
+        if end - start != marker.len() || escaped {
+            continue;
+        }
+        // A marker touches the text it formats.
+        let touching = if open {
+            inner[..start].chars().next_back()
+        } else {
+            inner[end..].chars().next()
+        };
+        if touching.is_none_or(char::is_whitespace) {
+            return None;
+        }
+        output.push_str(&inner[last..start]);
+        last = end;
+        open = !open;
+    }
+    output.push_str(&inner[last..]);
+    (open && last > 0).then_some(output)
+}
+/// A line such as `* * *` starts like a list item but is a horizontal rule.
+fn rule(line: &str) -> bool {
+    let mut marks = line.chars().filter(|c| !c.is_whitespace());
+    marks.next().is_some_and(|first| {
+        let mut count = 1;
+        "*-_".contains(first)
+            && marks.all(|c| {
+                count += 1;
+                c == first
+            })
+            && count >= 3
+    })
+}
 pub fn format(s: &str, r: Range<usize>, command: Format) -> Option<Edit> {
     if r.start > r.end || !boundary(s, r.start) || !boundary(s, r.end) {
         return None;
@@ -105,6 +158,24 @@ pub fn format(s: &str, r: Range<usize>, command: Format) -> Option<Edit> {
         } else {
             None
         };
+        // Several formatted parts become one: **a** and **b** turns into **a and b**.
+        if toggle {
+            let outer = if selected.starts_with(before) && selected.ends_with(after) {
+                Some(r.clone())
+            } else if s[..r.start].ends_with(before) && s[r.end..].starts_with(after) {
+                Some(r.start - before.len()..r.end + after.len())
+            } else {
+                None
+            };
+            if let Some(outer) = outer
+                && let Some(inner) = s.get(outer.start + before.len()..outer.end - after.len())
+                && let Some(joined) = join_parts(inner, before, after)
+            {
+                let start = outer.start + before.len();
+                let end = start + joined.len();
+                return Some(edit(outer, format!("{before}{joined}{after}"), start, end));
+            }
+        }
         if toggle
             && selected.len() >= before.len() + after.len()
             && selected.starts_with(before)
@@ -254,9 +325,12 @@ pub fn enter(s: &str, r: Range<usize>) -> Option<Edit> {
     }
     let start = s[..r.start].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let before = &s[start..r.start];
-    let (indent, ctx, m) = marker(before);
-    let content = &before[ctx + m.len()..];
+    let (indent, ctx, mut m) = marker(before);
     let rest = s[r.start..].lines().next().unwrap_or("");
+    if rest.trim().is_empty() && rule(&before[ctx..]) {
+        m = "";
+    }
+    let content = &before[ctx + m.len()..];
     if content.trim().is_empty() && !rest.trim().is_empty() {
         // The cursor is between the marker and its text. Open a line above, so that
         // a heading keeps its level and a finished task stays finished.
@@ -280,7 +354,8 @@ pub fn enter(s: &str, r: Range<usize>) -> Option<Edit> {
     let mut prefix = before[..ctx].to_string();
     if !m.is_empty() {
         if m.contains('[') {
-            prefix.push_str("- [ ] ")
+            prefix.push_str(&m[..1]);
+            prefix.push_str(" [ ] ")
         } else if m.chars().next().is_some_and(|c| c.is_ascii_digit()) {
             let digits = m
                 .chars()
@@ -384,25 +459,33 @@ pub struct Color {
     pub literal: String,
     pub rgba: u32,
 }
+/// Tell colors from tags, link anchors and character references.
+fn color_like(before: &str, raw: &str, after: &str) -> bool {
+    const WORDS: &[&str] = &["accede", "decade", "deface", "efface", "facade"];
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut following = after.chars();
+    !(before.ends_with("](")
+        || before
+            .chars()
+            .next_back()
+            .is_some_and(|c| word(c) || "&/#".contains(c))
+        || following.next() == Some('-') && following.next().is_some_and(word)
+        || WORDS.contains(&raw.to_ascii_lowercase().as_str()))
+}
+/// Only six digits count. Shorter forms look the same as issue numbers and tags.
 pub fn colors(s: &str) -> Vec<Color> {
-    static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)#[0-9a-f]{3,8}\b").unwrap());
+    static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)#[0-9a-f]{6}\b").unwrap());
     HEX.find_iter(s)
         .filter_map(|m| {
             let raw = &m.as_str()[1..];
-            let expanded = match raw.len() {
-                3 | 4 => raw.chars().flat_map(|c| [c, c]).collect::<String>(),
-                6 | 8 => raw.into(),
-                _ => return None,
-            };
-            let rgba = u32::from_str_radix(&expanded, 16).ok()?;
+            if !color_like(&s[..m.start()], raw, &s[m.end()..]) {
+                return None;
+            }
+            let rgb = u32::from_str_radix(raw, 16).ok()?;
             Some(Color {
                 range: m.range(),
                 literal: m.as_str().into(),
-                rgba: if expanded.len() == 6 {
-                    (rgba << 8) | 255
-                } else {
-                    rgba
-                },
+                rgba: (rgb << 8) | 255,
             })
         })
         .take(10000)

@@ -1,6 +1,8 @@
 //! Workspace paths and non-overwriting filesystem operations.
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -65,6 +67,27 @@ pub fn supported(path: &Path) -> bool {
             .any(|e| s.eq_ignore_ascii_case(e))
     })
 }
+fn hidden(name: &OsStr) -> bool {
+    name.to_string_lossy().starts_with('.')
+}
+/// Folders of generated or third-party files.
+fn bulky(name: &OsStr) -> bool {
+    ["node_modules", "target", "vendor"]
+        .iter()
+        .any(|n| name == *n)
+}
+/// Whether a changed path can affect the file tree or the preview. Builds and version
+/// control write constantly to folders that are not shown.
+pub fn relevant(root: &Path, expanded: &HashSet<PathBuf>, path: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return true;
+    };
+    if inside.iter().any(hidden) {
+        return false;
+    }
+    path.parent().is_some_and(|p| expanded.contains(p))
+        || !inside.parent().is_some_and(|p| p.iter().any(bulky))
+}
 pub struct Index {
     pub paths: Vec<PathBuf>,
     pub limited: bool,
@@ -104,9 +127,7 @@ pub fn index(root: &Path) -> io::Result<Index> {
             };
             let path = entry.path();
             let name = entry.file_name();
-            if name.to_string_lossy().starts_with('.')
-                || ["node_modules", "target", "vendor"].contains(&name.to_string_lossy().as_ref())
-            {
+            if hidden(&name) || bulky(&name) {
                 continue;
             }
             let kind = match entry.file_type() {
@@ -154,6 +175,26 @@ pub fn create(parent: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
     }
     Ok(path)
 }
+/// On a case-insensitive disk the new spelling already "exists": it is the file itself.
+fn changes_only_case(from: &Path, to: &Path) -> io::Result<bool> {
+    let (Some(old), Some(new), Some(parent)) = (from.file_name(), to.file_name(), to.parent())
+    else {
+        return Ok(false);
+    };
+    if from.parent() != Some(parent)
+        || old.to_string_lossy().to_lowercase() != new.to_string_lossy().to_lowercase()
+        || !crate::files::same(from, to)
+    {
+        return Ok(false);
+    }
+    // A separate entry with this exact name can only be another hard link.
+    for entry in fs::read_dir(parent)? {
+        if entry?.file_name() == new {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 pub fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
@@ -162,7 +203,8 @@ pub fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
     if from == to {
         return Ok(());
     }
-    if fs::symlink_metadata(to).is_ok() {
+    let recased = changes_only_case(from, to)?;
+    if !recased && fs::symlink_metadata(to).is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "Destination already exists",
@@ -176,6 +218,10 @@ pub fn move_entry(from: &Path, to: &Path) -> io::Result<()> {
             .starts_with(from.canonicalize()?)
     {
         return Err(io::Error::other("Cannot move a folder into itself"));
+    }
+    if recased {
+        // The destination is the same directory entry, so nothing can be replaced.
+        return fs::rename(from, to);
     }
     #[cfg(target_os = "macos")]
     {

@@ -319,7 +319,10 @@ fn sanitize(
             code(n.value, Some("toml".into()), n.position)
         }
         Node::Code(n) => {
-            if n.lang.as_deref() == Some("mermaid") {
+            if n.lang
+                .as_deref()
+                .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+            {
                 notes.push(Extra::Note("Mermaid · source only".into()))
             }
             Node::Code(n)

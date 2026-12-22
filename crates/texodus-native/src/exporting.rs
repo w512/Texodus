@@ -204,7 +204,11 @@ impl Assets<'_> {
         let (kind, alt) = match node {
             Node::Math(n) => (Kind::Formula, n.value.as_str()),
             Node::InlineMath(n) => (Kind::Inline, n.value.as_str()),
-            Node::Code(n) if n.lang.as_deref() == Some("mermaid") => {
+            Node::Code(n)
+                if n.lang
+                    .as_deref()
+                    .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid")) =>
+            {
                 (Kind::Mermaid, n.value.as_str())
             }
             Node::Image(n) => {
@@ -531,6 +535,17 @@ mod tests {
         assert!(data.contains("Missing") && !data.contains("<script>") && !data.contains("<img "));
         assert!(data.contains("language-tex"));
         assert!(pdf(&page.ast, &mut assets).unwrap().starts_with(b"%PDF-"));
+    }
+    #[test]
+    fn diagram_labels_ignore_case_like_the_preview() {
+        for label in ["mermaid", "Mermaid"] {
+            let page = document::parse(&format!("~~~{label}\nflowchart LR\nA --> B\n~~~\n"));
+            let data = html(&page, &mut Assets::default()).unwrap();
+            assert!(
+                String::from_utf8(data).unwrap().contains("<img "),
+                "{label}"
+            );
+        }
     }
     #[test]
     fn protect_source_open_files_and_concurrent_writes() {

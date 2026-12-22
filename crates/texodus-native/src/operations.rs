@@ -35,6 +35,11 @@ impl Desk {
         self.discard.clear();
         cx.notify()
     }
+    /// Auto Save runs unasked, so it must not hide a message the user has not read.
+    fn end_save(&mut self, after: After, cx: &mut Context<Self>) {
+        let message = self.message.take().filter(|_| after == After::Auto);
+        self.end(message, cx)
+    }
     pub(super) fn open(
         &mut self,
         path: Option<PathBuf>,
@@ -213,7 +218,7 @@ impl Desk {
                             "Save failed · {e}. Auto Save paused until manual save."
                         ));
                     }
-                    desk.end(None, cx);
+                    desk.end_save(after, cx);
                 }
                 Ok(Outcome::Written(disk)) => {
                     let moved = desk
@@ -241,7 +246,7 @@ impl Desk {
                         desk.schedule(stamp.id, w, cx)
                     }
                     if matches!(after, After::Stay | After::Auto) {
-                        desk.end(None, cx)
+                        desk.end_save(after, cx)
                     } else if clean {
                         desk.finish(stamp, after, w, cx)
                     } else {

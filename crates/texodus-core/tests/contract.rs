@@ -890,6 +890,60 @@ fn workspace_create_move_never_replaces_files_and_preserves_bytes() {
 }
 
 #[test]
+fn rename_can_change_only_letter_case() {
+    use texodus_core::workspace as ws;
+    let dir = tempdir().unwrap();
+    let names = || {
+        let mut names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let a = ws::create(dir.path(), "заметка.md", false).unwrap();
+    fs::write(&a, "text").unwrap();
+    let renamed = a.with_file_name("Заметка.md");
+    ws::move_entry(&a, &renamed).unwrap();
+    let folder = ws::create(dir.path(), "docs", true).unwrap();
+    ws::move_entry(&folder, &folder.with_file_name("Docs")).unwrap();
+    assert_eq!(names(), ["Docs", "Заметка.md"]);
+    assert_eq!(fs::read_to_string(&renamed).unwrap(), "text");
+    // Another name for the same file is still a separate entry.
+    let link = dir.path().join("link.md");
+    fs::hard_link(&renamed, &link).unwrap();
+    assert!(ws::move_entry(&renamed, &link).is_err());
+    assert_eq!(names(), ["Docs", "link.md", "Заметка.md"]);
+}
+
+#[test]
+fn builds_and_version_control_do_not_refresh_the_tree() {
+    use std::collections::HashSet;
+    use texodus_core::workspace::relevant;
+    let root = Path::new("/work/target/site");
+    let closed = HashSet::from([root.to_owned()]);
+    let check = |expanded: &HashSet<_>, path: &str| relevant(root, expanded, &root.join(path));
+    for path in ["a.md", "docs/a.png", "target", "vendor", "docs"] {
+        assert!(check(&closed, path), "{path}");
+    }
+    for path in [
+        ".git",
+        ".git/index",
+        "docs/.a.md.swp",
+        "target/debug",
+        "target/debug/app",
+        "web/node_modules/x/readme.md",
+    ] {
+        assert!(!check(&closed, path), "{path}");
+    }
+    // An expanded folder stays up to date.
+    let expanded = HashSet::from([root.to_owned(), root.join("target")]);
+    assert!(check(&expanded, "target/debug"));
+    assert!(!check(&expanded, "target/debug/app"));
+    assert!(relevant(root, &closed, Path::new("/elsewhere/a.md")));
+}
+
+#[test]
 fn workspace_session_round_trip_remaps_paths_and_keeps_recent_bounded() {
     use texodus_core::{session::Session, workspace::Workspace};
     let dir = tempdir().unwrap();
@@ -967,6 +1021,20 @@ fn formatting_toggles_preserve_unicode_and_block_context() {
     assert_eq!(bold, format!("**{source}**"));
     assert_eq!(apply(&bold, r, Bold).0, source);
     assert_eq!(apply("**word**", 0..8, Italic).0, "***word***");
+    for (source, command, joined, plain) in [
+        ("**a** and **b**", Bold, "**a and b**", "a and b"),
+        ("*a* **b** *c*", Italic, "*a **b** c*", "a **b** c"),
+        ("<u>a</u> <u>b</u>", Underline, "<u>a b</u>", "a b"),
+        ("\x60a\x60 \x60b\x60", Code, "\x60a b\x60", "a b"),
+    ] {
+        let (text, r) = apply(source, 0..source.len(), command);
+        assert_eq!(text, joined);
+        assert_eq!(apply(&text, r, command).0, plain);
+    }
+    assert_eq!(apply("**a** and **b**", 2..13, Bold).0, "**a and b**");
+    // Literal markers inside one formatted part are not boundaries.
+    assert_eq!(apply("**2 ** 3**", 0..10, Bold).0, "2 ** 3");
+    assert_eq!(apply(r"*a\* b*", 0..7, Italic).0, r"a\* b");
     let source = "> - [x] one\n> - two\n\nend";
     let (heads, r) = apply(source, 0..source.len(), Heading(2));
     assert_eq!(heads, "> ## one\n> ## two\n\n## end");
@@ -1029,6 +1097,9 @@ fn smart_markdown_enter_indent_and_pairs() {
     for (input, expected) in [
         ("- one", "- one\n- "),
         ("- [x] done", "- [x] done\n- [ ] "),
+        ("* [x] done", "* [x] done\n* [ ] "),
+        ("> * * *", "> * * *\n> "),
+        ("* * item", "* * item\n* "),
         ("9) item", "9) item\n10) "),
         ("> text", "> text\n> "),
         ("- ", ""),
@@ -1038,6 +1109,9 @@ fn smart_markdown_enter_indent_and_pairs() {
         let mut s = input.to_string();
         s.replace_range(e.range, &e.text);
         assert_eq!(s, expected);
+    }
+    for rule in ["* * *", "- - -", "- ---"] {
+        assert!(md::enter(rule, rule.len()..rule.len()).is_none(), "{rule}");
     }
     assert!(md::enter("\x60\x60\x60md\n- code", 12..12).is_none());
     let e = md::format("- one\n- two", 0..11, Format::Indent).unwrap();
@@ -1103,6 +1177,41 @@ fn search_unicode_regex_word_boundaries_and_atomic_replace() {
     assert_eq!(s::replace_all(&many, "a", literal, "b").unwrap().1, 10020);
 }
 #[test]
+fn whole_word_regex_tries_every_alternative() {
+    use texodus_core::search::{self as s, Options};
+    let o = Options {
+        regex: true,
+        case_sensitive: true,
+        whole_word: true,
+    };
+    let found = s::find("ab a abc кот-аб", "a|ab|(к|кот)", o, "<$1>").unwrap();
+    let ranges: Vec<_> = found.matches.iter().map(|m| m.range.clone()).collect();
+    assert_eq!(ranges, [0..2, 3..4, 9..15]);
+    assert_eq!(found.matches[2].replacement, "<кот>");
+    assert_eq!(s::replace_all("ab abc", "a|ab", o, "x").unwrap().0, "x abc");
+    // Wrapping the query must not make an invalid one valid.
+    assert!(s::find("ab", "a)(b", o, "").is_err());
+}
+#[test]
+fn search_starts_from_the_cursor() {
+    use texodus_core::search::{self as s, Options};
+    let found = s::find("a a a", "a", Options::default(), "")
+        .unwrap()
+        .matches;
+    for (selection, next, previous) in [
+        (0..0, 0, 2),
+        (1..1, 1, 0),
+        (2..3, 2, 0),
+        (4..5, 0, 1),
+        (5..5, 0, 2),
+    ] {
+        assert_eq!(s::beside(&found, &selection, false), Some(next));
+        assert_eq!(s::beside(&found, &selection, true), Some(previous));
+    }
+    assert_eq!(s::at_or_after(&found, 2), Some(1));
+    assert_eq!(s::beside(&[], &(0..0), false), None);
+}
+#[test]
 fn toc_anchors_preview_text_and_hex_colors() {
     use texodus_core::markdown as md;
     let s = "# **Привет**\n## Same\n## Same\n## Same-1\nSetext\n---\n> ## Quoted\n\x60\x60\x60md\n# not heading\n\x60\x60\x60\n";
@@ -1117,10 +1226,21 @@ fn toc_anchors_preview_text_and_hex_colors() {
         md::visible_text("**bold** and [link](https://x.test)").trim(),
         "bold and link"
     );
-    let colors = md::colors("#abc #aabbcc #abcd #aabbccdd #12345");
-    assert_eq!(colors.len(), 4);
-    assert_eq!(colors[0].rgba, 0xaabbccff);
-    assert_eq!(colors[2].rgba, 0xaabbccdd);
+    for text in [
+        "#123 #333 #000 #fff #f80 #add",
+        "#1234 #38f8 #12345 #1234567 #aabbccdd",
+        "#Facade",
+        "&#123456;",
+        "[x](#aabbcc) [y](#aabbcc-def)",
+        "page#aabbcc /#aabbcc",
+    ] {
+        assert!(md::colors(text).is_empty(), "{text}");
+    }
+    let colors = md::colors("#123456 (#AABBCC), #333333");
+    assert_eq!(colors.len(), 3);
+    assert_eq!(colors[0].rgba, 0x123456ff);
+    assert_eq!(colors[1].rgba, 0xaabbccff);
+    assert_eq!(colors[1].literal, "#AABBCC");
 }
 
 #[test]

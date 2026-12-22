@@ -1,6 +1,5 @@
-use regex::{Regex, RegexBuilder};
+use regex::RegexBuilder;
 use std::ops::Range;
-use std::sync::LazyLock;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     pub regex: bool,
@@ -22,19 +21,39 @@ fn expression(query: &str, o: Options) -> Result<regex::Regex, String> {
     } else {
         regex::escape(query)
     };
-    RegexBuilder::new(&pattern)
-        .case_insensitive(!o.case_sensitive)
-        .multi_line(true)
-        .size_limit(2 * 1024 * 1024)
-        .build()
-        .map_err(|e| e.to_string())
+    let build = |pattern: &str| {
+        RegexBuilder::new(pattern)
+            .case_insensitive(!o.case_sensitive)
+            .multi_line(true)
+            .size_limit(2 * 1024 * 1024)
+            .build()
+            .map_err(|e| e.to_string())
+    };
+    // Check the query on its own first, so that errors do not show the wrapper.
+    let regex = build(&pattern)?;
+    if o.whole_word {
+        // Inside the pattern, boundaries let the engine try other alternatives.
+        build(&format!(r"\b{{start-half}}(?:{pattern})\b{{end-half}}"))
+    } else {
+        Ok(regex)
+    }
 }
-fn accepted(s: &str, r: &Range<usize>, whole: bool) -> bool {
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w$").unwrap());
-    let word = |c: char| WORD.is_match(c.encode_utf8(&mut [0; 4]));
-    !whole
-        || (!s[..r.start].chars().next_back().is_some_and(word)
-            && !s[r.end..].chars().next().is_some_and(word))
+/// The match to use first when none is selected: at `start` or after it, wrapping around.
+pub fn at_or_after(matches: &[Match], start: usize) -> Option<usize> {
+    let ix = matches.partition_point(|m| m.range.start < start);
+    (!matches.is_empty()).then(|| ix % matches.len())
+}
+/// The neighbour of the current selection, which may itself be a match.
+pub fn beside(matches: &[Match], selection: &Range<usize>, back: bool) -> Option<usize> {
+    let ix = at_or_after(matches, selection.start)?;
+    let count = matches.len();
+    Some(if back {
+        (ix + count - 1) % count
+    } else if !selection.is_empty() && matches[ix].range == *selection {
+        (ix + 1) % count
+    } else {
+        ix
+    })
 }
 pub fn find(s: &str, q: &str, o: Options, replacement: &str) -> Result<Found, String> {
     let mut matches = vec![];
@@ -45,9 +64,6 @@ pub fn find(s: &str, q: &str, o: Options, replacement: &str) -> Result<Found, St
     let regex = expression(q, o)?;
     for c in regex.captures_iter(s) {
         let r = c.get(0).unwrap().range();
-        if !accepted(s, &r, o.whole_word) {
-            continue;
-        }
         if matches.len() == 10000 {
             limited = true;
             break;
@@ -80,9 +96,6 @@ pub fn replace_all(
     let mut count = 0;
     for caps in regex.captures_iter(s) {
         let range = caps.get(0).unwrap().range();
-        if !accepted(s, &range, o.whole_word) {
-            continue;
-        }
         output.push_str(&s[last..range.start]);
         if o.regex {
             caps.expand(replacement, &mut output)
