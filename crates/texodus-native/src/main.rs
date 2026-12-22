@@ -6,6 +6,7 @@ mod editor;
 mod exporting;
 mod formula;
 mod highlighting;
+mod instance;
 mod lifecycle;
 mod menu;
 mod mermaid;
@@ -14,6 +15,7 @@ mod palette;
 mod preferences;
 mod profile;
 mod project;
+mod quit;
 mod reader;
 mod searching;
 mod sidebar;
@@ -631,12 +633,28 @@ fn lock_profile(root: &std::path::Path) -> std::io::Result<std::fs::File> {
         .append(true)
         .open(root.join(".profile.lock"))?;
     lock.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => {
-            std::io::Error::other("This profile is already open in another Texodus process.")
-        }
+        std::fs::TryLockError::WouldBlock => std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "This profile is already open in another Texodus process.",
+        ),
         std::fs::TryLockError::Error(e) => e,
     })?;
     Ok(lock)
+}
+
+/// Ask the running app to open the file, or just to come forward.
+fn forward(root: &std::path::Path, path: Option<&std::path::Path>) -> bool {
+    // The other process has its own working directory.
+    let paths = path
+        .map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_owned()))
+        .into_iter()
+        .collect::<Vec<_>>();
+    texodus_core::handoff::send(root, &paths, std::time::Duration::from_secs(5)).unwrap_or_else(
+        |error| {
+            eprintln!("Cannot reach the running Texodus · {error}");
+            false
+        },
+    )
 }
 
 fn main() {
@@ -656,6 +674,12 @@ fn main() {
     let _profile_lock = match lock_profile(&root) {
         Ok(lock) => lock,
         Err(error) => {
+            if !smoke
+                && error.kind() == std::io::ErrorKind::WouldBlock
+                && forward(&root, initial.as_deref())
+            {
+                return;
+            }
             let message = format!("Cannot open {}\n{error}", root.display());
             eprintln!("{message}");
             if !smoke {
@@ -673,12 +697,19 @@ fn main() {
     } else {
         Settings::load(&root.join("settings.json"))
     };
-    let (url_tx, url_rx) = async_channel::unbounded::<Vec<String>>();
+    let (open_tx, open_rx) = async_channel::unbounded::<Vec<PathBuf>>();
+    if !smoke && let Err(error) = instance::listen(&root, open_tx.clone()) {
+        eprintln!("Cannot accept files from later launches · {error}");
+    }
     let app = gpui_platform::application()
         .with_assets(chrome::Assets)
         .with_quit_mode(QuitMode::LastWindowClosed);
     app.on_open_urls(move |urls| {
-        _ = url_tx.try_send(urls);
+        let paths = urls
+            .iter()
+            .filter_map(|s| texodus_core::workspace::file_url(s))
+            .collect();
+        _ = open_tx.try_send(paths);
     });
     app.on_reopen(|cx| {
         if cx.has_global::<windows::Windows>() {
@@ -739,11 +770,7 @@ fn main() {
         }
         windows::launch(prefs, warning, if smoke { None } else { initial }, cx);
         cx.spawn(async move |cx| {
-            while let Ok(urls) = url_rx.recv().await {
-                let paths = urls
-                    .into_iter()
-                    .filter_map(|s| texodus_core::workspace::file_url(&s))
-                    .collect();
+            while let Ok(paths) = open_rx.recv().await {
                 cx.update(|cx| windows::external(paths, cx));
             }
         })

@@ -30,7 +30,7 @@ impl Desk {
     pub(super) fn end(&mut self, error: Option<String>, cx: &mut Context<Self>) {
         self.busy = false;
         windows::busy(self, cx);
-        windows::cancel_quit(cx);
+        windows::operation_ended(&self.profile.directory, cx);
         self.message = error;
         self.discard.clear();
         cx.notify()
@@ -75,7 +75,7 @@ impl Desk {
                             let data = files::open(&path)?;
                             let mut existing = None;
                             for (id, p) in paths {
-                                if files::same(&p, &data.disk.path)? {
+                                if files::same(&p, &data.disk.path) {
                                     existing = Some(id);
                                     break;
                                 }

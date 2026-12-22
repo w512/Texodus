@@ -78,14 +78,20 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
         Err(e) => Err(e),
     }
 }
-pub fn same(a: &Path, b: &Path) -> io::Result<bool> {
+/// Whether both paths name one file. An unreachable path matches only itself, so
+/// one inaccessible document never blocks work with the others.
+pub fn same(a: &Path, b: &Path) -> bool {
     if a == b {
-        return Ok(true);
+        return true;
     }
-    match same_file::is_same_file(a, b) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        r => r,
+    // Metadata is available even when the file itself cannot be opened for reading.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((a.metadata(), b.metadata()), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
     }
+    #[cfg(not(unix))]
+    same_file::is_same_file(a, b).unwrap_or(false)
 }
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if !path.metadata()?.is_file() {
@@ -140,7 +146,7 @@ impl WriteRequest {
     ) -> io::Result<Outcome> {
         let path = resolve(&self.path)?;
         for p in &self.occupied {
-            if same(p, &path)? {
+            if same(p, &path) {
                 return Err(io::Error::other("File is open in another tab"));
             }
         }

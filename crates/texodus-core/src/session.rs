@@ -167,7 +167,7 @@ impl Session {
             if let Some(i) = result.files.iter().position(|(t, _, _)| {
                 t.disk
                     .as_ref()
-                    .is_some_and(|d| d.path == path || files::same(&d.path, &path).unwrap_or(false))
+                    .is_some_and(|d| d.path == path || files::same(&d.path, &path))
             }) {
                 if active {
                     result.active = i;

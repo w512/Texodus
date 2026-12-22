@@ -1,6 +1,7 @@
 pub mod document;
 pub mod export;
 pub mod files;
+pub mod handoff;
 pub mod markdown;
 mod metadata;
 pub mod outline;

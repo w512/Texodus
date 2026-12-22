@@ -134,10 +134,10 @@ fn aliases_and_permissions() {
     fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
     symlink(&p, &alias).unwrap();
     let d = open(&alias).unwrap().disk;
-    assert!(same(&d.path, &p).unwrap());
+    assert!(same(&d.path, &p));
     let hard = dir.path().join("hard");
     fs::hard_link(&p, &hard).unwrap();
-    assert!(same(&hard, &alias).unwrap());
+    assert!(same(&hard, &alias));
     let req = WriteRequest {
         path: d.path,
         expected: Some(d.hash),
@@ -149,6 +149,34 @@ fn aliases_and_permissions() {
     assert!(alias.is_symlink());
     assert_eq!(fs::read(&alias).unwrap(), b"new");
     assert_eq!(p.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+}
+#[cfg(unix)]
+#[test]
+fn unreadable_open_file_does_not_block_other_documents() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (doc, locked, alias) = (root.join("a.md"), root.join("b.md"), root.join("c.md"));
+    fs::write(&doc, "old").unwrap();
+    fs::write(&locked, "secret").unwrap();
+    fs::hard_link(&locked, &alias).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(!same(&locked, &doc));
+    // Aliases of an unreadable file are still recognized.
+    assert!(same(&locked, &alias));
+    let below_file = doc.join("child.md");
+    assert!(!same(&below_file, &doc));
+    let mut req = WriteRequest {
+        path: doc.clone(),
+        expected: Some(hash("old")),
+        text: "new".into(),
+        format: Format::default(),
+        occupied: vec![locked, below_file, root.join("missing.md")],
+    };
+    assert!(matches!(req.save(), Ok(Outcome::Written(_))));
+    assert_eq!(fs::read(&doc).unwrap(), b"new");
+    req.path = alias;
+    assert!(req.save().is_err());
 }
 #[test]
 fn range_units_and_wrapping() {
@@ -1177,6 +1205,42 @@ fn inline_math_is_distinct_from_code_and_preserves_search_and_export() {
     assert_eq!(formulas, ["a<b", "x^2", "x^2"]);
     assert!(page.blocks[0].text.contains("$a<b$"));
     assert!(texodus_core::export::html(source, &page).contains("<code>$a&lt;b$</code>"));
+}
+
+#[test]
+fn prices_and_shell_variables_are_not_formulas() {
+    let formulas = |source: &str| {
+        parse(source)
+            .blocks
+            .into_iter()
+            .flat_map(|b| b.extras)
+            .filter_map(|e| match e {
+                Extra::InlineMath(value) => Some(value),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for source in [
+        "It costs $5 and $10 today.\n",
+        "От $5 до $10, а потом $20.\n",
+        "Set $HOME and $PATH now\n",
+        "Range $5-$10\n",
+        "a $ x$ b\n",
+        "a $x $ b\n",
+        "a $x\n$ b\n",
+        "one $\n",
+    ] {
+        let page = parse(source);
+        assert!(formulas(source).is_empty(), "{source}");
+        assert_eq!(page.blocks[0].text.trim(), source.trim());
+    }
+    // A rejected dollar neither hides a later formula nor swallows other markup.
+    assert_eq!(formulas("Pay $5 for $x^2$ and $y$.\n"), ["x^2", "y"]);
+    assert_eq!(formulas("$x$, ($y$) $a b$-axis\n"), ["x", "y", "a b"]);
+    assert_eq!(formulas("$a +\nb$\n").len(), 1);
+    assert_eq!(formulas("text $$ x $$ text\n").len(), 1);
+    let page = parse("$5 *or* $10\n");
+    assert!(texodus_core::export::html("", &page).contains("$5 <em>or</em> $10"));
 }
 
 #[test]

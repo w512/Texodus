@@ -171,13 +171,11 @@ pub fn sequence_open(tokenizer: &mut Tokenizer) -> State {
     // Not enough markers in the sequence.
     else if tokenizer.tokenize_state.marker == b'$'
         && tokenizer.tokenize_state.size == 1
-        && !tokenizer.parse_state.options.math_text_single_dollar
+        && (!tokenizer.parse_state.options.math_text_single_dollar
+            || (tokenizer.parse_state.options.math_text_strict_single_dollar
+                && matches!(tokenizer.current, None | Some(b'\t' | b'\n' | b' '))))
     {
-        tokenizer.tokenize_state.marker = 0;
-        tokenizer.tokenize_state.size = 0;
-        tokenizer.tokenize_state.token_1 = Name::Data;
-        tokenizer.tokenize_state.token_2 = Name::Data;
-        tokenizer.tokenize_state.token_3 = Name::Data;
+        reset(tokenizer);
         State::Nok
     } else {
         tokenizer.exit(tokenizer.tokenize_state.token_2.clone());
@@ -251,13 +249,12 @@ pub fn sequence_close(tokenizer: &mut Tokenizer) -> State {
     } else {
         tokenizer.exit(tokenizer.tokenize_state.token_2.clone());
         if tokenizer.tokenize_state.size == tokenizer.tokenize_state.size_b {
+            if invalid_single_dollar(tokenizer) {
+                reset(tokenizer);
+                return State::Nok;
+            }
             tokenizer.exit(tokenizer.tokenize_state.token_1.clone());
-            tokenizer.tokenize_state.marker = 0;
-            tokenizer.tokenize_state.size = 0;
-            tokenizer.tokenize_state.size_b = 0;
-            tokenizer.tokenize_state.token_1 = Name::Data;
-            tokenizer.tokenize_state.token_2 = Name::Data;
-            tokenizer.tokenize_state.token_3 = Name::Data;
+            reset(tokenizer);
             State::Ok
         } else {
             // More or less accents: mark as data.
@@ -268,4 +265,26 @@ pub fn sequence_close(tokenizer: &mut Tokenizer) -> State {
             State::Retry(StateName::RawTextBetween)
         }
     }
+}
+
+/// Whether strict rules reject the single dollar that was just consumed as a
+/// closing sequence.
+fn invalid_single_dollar(tokenizer: &Tokenizer) -> bool {
+    tokenizer.parse_state.options.math_text_strict_single_dollar
+        && tokenizer.tokenize_state.marker == b'$'
+        && tokenizer.tokenize_state.size == 1
+        && (matches!(tokenizer.current, Some(b'0'..=b'9'))
+            || matches!(
+                tokenizer.parse_state.bytes[tokenizer.point.index - 2],
+                b'\t' | b'\n' | b'\r' | b' '
+            ))
+}
+
+fn reset(tokenizer: &mut Tokenizer) {
+    tokenizer.tokenize_state.marker = 0;
+    tokenizer.tokenize_state.size = 0;
+    tokenizer.tokenize_state.size_b = 0;
+    tokenizer.tokenize_state.token_1 = Name::Data;
+    tokenizer.tokenize_state.token_2 = Name::Data;
+    tokenizer.tokenize_state.token_3 = Name::Data;
 }

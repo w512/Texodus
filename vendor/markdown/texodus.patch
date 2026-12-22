@@ -191,3 +191,121 @@
  
              // To do: positional info of the remaining `data` nodes likely have
              // to be fixed.
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -1196,6 +1196,13 @@
+     /// ```
+     #[cfg_attr(feature = "serde", serde(default))]
+     pub math_text_single_dollar: bool,
++
++    /// Whether single dollars need math-like surroundings (default: `false`).
++    ///
++    /// When on, whitespace cannot directly follow the opening dollar or
++    /// precede the closing one, and a digit cannot follow the closing one.
++    /// Prices and shell variables then stay text.
++    pub math_text_strict_single_dollar: bool,
+ 
+     /// Function to parse expressions with.
+     ///
+@@ -1238,6 +1245,10 @@
+                 &self.gfm_strikethrough_single_tilde,
+             )
+             .field("math_text_single_dollar", &self.math_text_single_dollar)
++            .field(
++                "math_text_strict_single_dollar",
++                &self.math_text_strict_single_dollar,
++            )
+             .field(
+                 "mdx_expression_parse",
+                 &self.mdx_expression_parse.as_ref().map(|_d| "[Function]"),
+@@ -1257,6 +1268,7 @@
+             constructs: Constructs::default(),
+             gfm_strikethrough_single_tilde: true,
+             math_text_single_dollar: true,
++            math_text_strict_single_dollar: false,
+             mdx_expression_parse: None,
+             mdx_esm_parse: None,
+         }
+@@ -1456,7 +1468,7 @@
+ 
+         assert_eq!(
+             format!("{:?}", ParseOptions::default()),
+-            "ParseOptions { constructs: Constructs { attention: true, autolink: true, block_quote: true, character_escape: true, character_reference: true, code_indented: true, code_fenced: true, code_text: true, definition: true, frontmatter: false, gfm_autolink_literal: false, gfm_footnote_definition: false, gfm_label_start_footnote: false, gfm_strikethrough: false, gfm_table: false, gfm_task_list_item: false, hard_break_escape: true, hard_break_trailing: true, heading_atx: true, heading_setext: true, html_flow: true, html_text: true, label_start_image: true, label_start_link: true, label_end: true, list_item: true, math_flow: false, math_text: false, mdx_esm: false, mdx_expression_flow: false, mdx_expression_text: false, mdx_jsx_flow: false, mdx_jsx_text: false, thematic_break: true }, gfm_strikethrough_single_tilde: true, math_text_single_dollar: true, mdx_expression_parse: None, mdx_esm_parse: None }",
++            "ParseOptions { constructs: Constructs { attention: true, autolink: true, block_quote: true, character_escape: true, character_reference: true, code_indented: true, code_fenced: true, code_text: true, definition: true, frontmatter: false, gfm_autolink_literal: false, gfm_footnote_definition: false, gfm_label_start_footnote: false, gfm_strikethrough: false, gfm_table: false, gfm_task_list_item: false, hard_break_escape: true, hard_break_trailing: true, heading_atx: true, heading_setext: true, html_flow: true, html_text: true, label_start_image: true, label_start_link: true, label_end: true, list_item: true, math_flow: false, math_text: false, mdx_esm: false, mdx_expression_flow: false, mdx_expression_text: false, mdx_jsx_flow: false, mdx_jsx_text: false, thematic_break: true }, gfm_strikethrough_single_tilde: true, math_text_single_dollar: true, math_text_strict_single_dollar: false, mdx_expression_parse: None, mdx_esm_parse: None }",
+             "should support `Debug` trait"
+         );
+         assert_eq!(
+@@ -1469,7 +1481,7 @@
+                 })),
+                 ..Default::default()
+             }),
+-            "ParseOptions { constructs: Constructs { attention: true, autolink: true, block_quote: true, character_escape: true, character_reference: true, code_indented: true, code_fenced: true, code_text: true, definition: true, frontmatter: false, gfm_autolink_literal: false, gfm_footnote_definition: false, gfm_label_start_footnote: false, gfm_strikethrough: false, gfm_table: false, gfm_task_list_item: false, hard_break_escape: true, hard_break_trailing: true, heading_atx: true, heading_setext: true, html_flow: true, html_text: true, label_start_image: true, label_start_link: true, label_end: true, list_item: true, math_flow: false, math_text: false, mdx_esm: false, mdx_expression_flow: false, mdx_expression_text: false, mdx_jsx_flow: false, mdx_jsx_text: false, thematic_break: true }, gfm_strikethrough_single_tilde: true, math_text_single_dollar: true, mdx_expression_parse: Some(\"[Function]\"), mdx_esm_parse: Some(\"[Function]\") }",
++            "ParseOptions { constructs: Constructs { attention: true, autolink: true, block_quote: true, character_escape: true, character_reference: true, code_indented: true, code_fenced: true, code_text: true, definition: true, frontmatter: false, gfm_autolink_literal: false, gfm_footnote_definition: false, gfm_label_start_footnote: false, gfm_strikethrough: false, gfm_table: false, gfm_task_list_item: false, hard_break_escape: true, hard_break_trailing: true, heading_atx: true, heading_setext: true, html_flow: true, html_text: true, label_start_image: true, label_start_link: true, label_end: true, list_item: true, math_flow: false, math_text: false, mdx_esm: false, mdx_expression_flow: false, mdx_expression_text: false, mdx_jsx_flow: false, mdx_jsx_text: false, thematic_break: true }, gfm_strikethrough_single_tilde: true, math_text_single_dollar: true, math_text_strict_single_dollar: false, mdx_expression_parse: Some(\"[Function]\"), mdx_esm_parse: Some(\"[Function]\") }",
+             "should support `Debug` trait on mdx functions"
+         );
+     }
+--- a/src/construct/raw_text.rs
++++ b/src/construct/raw_text.rs
+@@ -171,13 +171,11 @@
+     // Not enough markers in the sequence.
+     else if tokenizer.tokenize_state.marker == b'$'
+         && tokenizer.tokenize_state.size == 1
+-        && !tokenizer.parse_state.options.math_text_single_dollar
++        && (!tokenizer.parse_state.options.math_text_single_dollar
++            || (tokenizer.parse_state.options.math_text_strict_single_dollar
++                && matches!(tokenizer.current, None | Some(b'\t' | b'\n' | b' '))))
+     {
+-        tokenizer.tokenize_state.marker = 0;
+-        tokenizer.tokenize_state.size = 0;
+-        tokenizer.tokenize_state.token_1 = Name::Data;
+-        tokenizer.tokenize_state.token_2 = Name::Data;
+-        tokenizer.tokenize_state.token_3 = Name::Data;
++        reset(tokenizer);
+         State::Nok
+     } else {
+         tokenizer.exit(tokenizer.tokenize_state.token_2.clone());
+@@ -251,13 +249,12 @@
+     } else {
+         tokenizer.exit(tokenizer.tokenize_state.token_2.clone());
+         if tokenizer.tokenize_state.size == tokenizer.tokenize_state.size_b {
++            if invalid_single_dollar(tokenizer) {
++                reset(tokenizer);
++                return State::Nok;
++            }
+             tokenizer.exit(tokenizer.tokenize_state.token_1.clone());
+-            tokenizer.tokenize_state.marker = 0;
+-            tokenizer.tokenize_state.size = 0;
+-            tokenizer.tokenize_state.size_b = 0;
+-            tokenizer.tokenize_state.token_1 = Name::Data;
+-            tokenizer.tokenize_state.token_2 = Name::Data;
+-            tokenizer.tokenize_state.token_3 = Name::Data;
++            reset(tokenizer);
+             State::Ok
+         } else {
+             // More or less accents: mark as data.
+@@ -269,3 +266,25 @@
+         }
+     }
+ }
++
++/// Whether strict rules reject the single dollar that was just consumed as a
++/// closing sequence.
++fn invalid_single_dollar(tokenizer: &Tokenizer) -> bool {
++    tokenizer.parse_state.options.math_text_strict_single_dollar
++        && tokenizer.tokenize_state.marker == b'$'
++        && tokenizer.tokenize_state.size == 1
++        && (matches!(tokenizer.current, Some(b'0'..=b'9'))
++            || matches!(
++                tokenizer.parse_state.bytes[tokenizer.point.index - 2],
++                b'\t' | b'\n' | b'\r' | b' '
++            ))
++}
++
++fn reset(tokenizer: &mut Tokenizer) {
++    tokenizer.tokenize_state.marker = 0;
++    tokenizer.tokenize_state.size = 0;
++    tokenizer.tokenize_state.size_b = 0;
++    tokenizer.tokenize_state.token_1 = Name::Data;
++    tokenizer.tokenize_state.token_2 = Name::Data;
++    tokenizer.tokenize_state.token_3 = Name::Data;
++}

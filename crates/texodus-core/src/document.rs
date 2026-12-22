@@ -613,6 +613,7 @@ fn build(source: &str, previous: Option<&Preview>, keep_tree: bool) -> Preview {
     options.constructs.frontmatter = true;
     options.constructs.math_flow = true;
     options.constructs.math_text = true;
+    options.math_text_strict_single_dollar = true;
     let (input, clipped) = bounded_input(source);
     let mut root = markdown::to_mdast(&input, &options).unwrap_or_else(|_| {
         Node::Root(mdast::Root {

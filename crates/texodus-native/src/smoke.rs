@@ -926,6 +926,15 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
             d.open(Some(beta.clone()),w,cx)
         });
         until!(!other!(|d:&mut Desk,_:&mut Window,_:&mut Context<Desk>|d.busy));
+        // Quit must see a reload in progress, or it would wait forever for this window.
+        other!(|d:&mut Desk,w:&mut Window,cx:&mut Context<Desk>|{
+            assert!(!windows::any_busy(cx));
+            d.reload(w,cx);
+            assert!(windows::any_busy(cx));
+        });
+        until!(!other!(|d:&mut Desk,_:&mut Window,_:&mut Context<Desk>|d.busy));
+        assert!(!view!(|_,_,cx|windows::any_busy(cx)));
+        eprintln!("Reload blocks quit until finished OK");
         let before = fs::read(&beta).unwrap();
         view!(|d,w,cx|{
             assert!(d.begin(cx));

@@ -239,7 +239,7 @@ impl Desk {
         }
     }
     pub(super) fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || windows::mutating(cx) {
             return;
         }
         let doc = self.tabs.current();
@@ -254,6 +254,7 @@ impl Desk {
             )
         });
         self.busy = true;
+        windows::busy(self, cx);
         cx.spawn_in(w, async move |this, cx| {
             let result = if let Some(answer) = confirm
                 && !matches!(answer.await, Ok(0))
@@ -271,6 +272,7 @@ impl Desk {
             };
             _ = this.update_in(cx, |desk, w, cx| {
                 desk.busy = false;
+                windows::busy(desk, cx);
                 if let Some((probe, event)) = result {
                     desk.observed(probe, event, true, w, cx)
                 }

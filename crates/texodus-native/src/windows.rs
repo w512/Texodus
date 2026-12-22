@@ -14,11 +14,11 @@ pub(super) struct Windows {
     active: Option<AnyWindowHandle>,
     list: WindowList,
     records: Vec<Record>,
-    quitting: bool,
+    quit: quit::Queue<AnyWindowHandle>,
+    retry: Option<Task<()>>,
     #[cfg(target_os = "macos")]
     installing: bool,
     mutating: bool,
-    pending: Vec<AnyWindowHandle>,
     pub smoke: bool,
 }
 impl Global for Windows {}
@@ -44,11 +44,11 @@ pub(super) fn init(root: PathBuf, smoke: bool, cx: &mut App) {
         active: None,
         list,
         records: vec![],
-        quitting: false,
+        quit: Default::default(),
+        retry: None,
         #[cfg(target_os = "macos")]
         installing: false,
         mutating: false,
-        pending: vec![],
         smoke,
     });
 }
@@ -244,7 +244,7 @@ pub(super) fn route(path: &std::path::Path, except: Option<EntityId>, cx: &mut A
         .find_map(|r| {
             r.paths
                 .iter()
-                .find(|(_, p)| p == path || texodus_core::files::same(p, path).unwrap_or(false))
+                .find(|(_, p)| p == path || texodus_core::files::same(p, path))
                 .map(|(id, _)| (r.view.clone(), r.window, *id))
         })
     else {
@@ -280,7 +280,7 @@ pub(super) fn route(path: &std::path::Path, except: Option<EntityId>, cx: &mut A
 
 #[cfg(target_os = "macos")]
 pub(super) fn quit_for_update(cx: &mut App) {
-    if any_busy(cx) || cx.global::<Windows>().quitting {
+    if any_busy(cx) || cx.global::<Windows>().quit.active() {
         updater::finish(false);
         return;
     }
@@ -288,62 +288,101 @@ pub(super) fn quit_for_update(cx: &mut App) {
     quit(cx);
 }
 
-pub(super) fn cancel_quit(cx: &mut App) {
+fn cancel_quit(cx: &mut App) {
     let state = cx.global_mut::<Windows>();
+    state.quit.cancel();
+    state.retry = None;
     #[cfg(target_os = "macos")]
     if std::mem::take(&mut state.installing) {
         updater::finish(false);
     }
-    state.quitting = false;
-    state.pending.clear();
+}
+/// Cancel the quit if this window was closing and stays open.
+pub(super) fn operation_ended(directory: &std::path::Path, cx: &mut App) {
+    let state = cx.global_mut::<Windows>();
+    if let Some(window) = state
+        .records
+        .iter()
+        .find(|r| r.directory == directory)
+        .map(|r| r.window)
+        && state.quit.ended(window)
+    {
+        cancel_quit(cx);
+    }
 }
 pub(super) fn quit(cx: &mut App) {
     let state = cx.global_mut::<Windows>();
-    if state.quitting {
+    if state.quit.active() {
         return;
     }
-    state.quitting = true;
-    state.pending = state.records.iter().rev().map(|r| r.window).collect();
+    state.quit.start(state.records.iter().map(|r| r.window));
     next_quit(cx);
 }
 fn next_quit(cx: &mut App) {
     let state = cx.global_mut::<Windows>();
-    if !state.quitting {
-        return;
-    }
-    if let Some(w) = state.pending.pop() {
-        let view = state
-            .records
-            .iter()
-            .find(|r| r.window == w)
-            .map(|r| r.view.clone());
-        cx.defer(move |cx| {
-            if let Some(view) = view {
-                _ = w.update(cx, |_, w, cx| {
-                    _ = view.update(cx, |d, cx| d.close(true, w, cx));
+    state.retry = None;
+    let open: Vec<_> = state
+        .records
+        .iter()
+        .map(|r| (r.window, r.busy || state.mutating))
+        .collect();
+    match state.quit.next(&open) {
+        quit::Step::Idle => {}
+        quit::Step::Wait => {
+            let task = cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+                cx.update(next_quit);
+            });
+            cx.global_mut::<Windows>().retry = Some(task);
+        }
+        quit::Step::Close(window) => {
+            let view = state
+                .records
+                .iter()
+                .find(|r| r.window == window)
+                .map(|r| r.view.clone());
+            cx.defer(move |cx| {
+                let started = window.update(cx, |_, w, cx| {
+                    view.is_some_and(|view| {
+                        view.update(cx, |d, cx| {
+                            let ready = !d.busy && !mutating(cx);
+                            d.close(true, w, cx);
+                            ready
+                        })
+                        .unwrap_or(false)
+                    })
                 });
+                // Never leave a quit waiting for a window that did not start closing.
+                if !started.unwrap_or(false) {
+                    cancel_quit(cx);
+                }
+            });
+        }
+        quit::Step::Stopped => cancel_quit(cx),
+        quit::Step::Finish => {
+            #[cfg(target_os = "macos")]
+            if std::mem::take(&mut state.installing) {
+                updater::finish(true);
             }
-        });
-    } else {
-        if !state.records.is_empty() {
-            return cancel_quit(cx);
+            cx.quit();
         }
-        #[cfg(target_os = "macos")]
-        if std::mem::take(&mut state.installing) {
-            updater::finish(true);
-        }
-        cx.quit();
     }
 }
 pub(super) fn closed(directory: &std::path::Path, cx: &mut App) {
     let state = cx.global_mut::<Windows>();
-    let slot = state
+    let (slot, window) = state
         .records
         .iter()
         .find(|r| r.directory == directory)
-        .map(|r| r.slot);
+        .map(|r| (r.slot, r.window))
+        .unzip();
     state.records.retain(|r| r.directory != directory);
-    if !state.quitting && !state.records.is_empty() {
+    if let Some(window) = window {
+        state.quit.closed(window);
+    }
+    if !state.quit.active() && !state.records.is_empty() {
         state.list.slots.retain(|s| Some(*s) != slot);
     }
     save_list(cx);
@@ -448,7 +487,7 @@ pub(super) fn duplicates(d: &Desk, cx: &App) -> Vec<Id> {
             records[..before].iter().any(|r| {
                 r.paths
                     .iter()
-                    .any(|(_, p)| p == path || texodus_core::files::same(p, path).unwrap_or(false))
+                    .any(|(_, p)| p == path || texodus_core::files::same(p, path))
             })
         })
         .map(|(id, _)| id)

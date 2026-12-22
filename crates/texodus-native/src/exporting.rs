@@ -158,7 +158,7 @@ fn prepare(
         Err(e) => return Err(e.to_string()),
     };
     if let Some(p) = file
-        && files::same(p, &path).map_err(|e| e.to_string())?
+        && files::same(p, &path)
     {
         return Err("Choose a destination other than the source".into());
     }
