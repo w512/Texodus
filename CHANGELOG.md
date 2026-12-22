@@ -1,13 +1,36 @@
 # Changelog
 
-## Unreleased
+## 5.1.0
 
-- Paste a screenshot or drop image files on the editor to save them beside the document and insert links. Set the folder name in Settings → Files.
-- Find text in all documents of a project with Command+Option+Shift+F. Results open at the match.
-- Find shows the first match while you type.
-- Find in Preview Only highlights every match instead of the whole paragraph and keeps the current one clear of the search bar.
-- Find Next now scrolls to matches far below the visible text.
-- The preview shows images next to text at their own size instead of shrinking them to the line height.
+### Images
+
+- Paste a screenshot or drop image files on the editor. Texodus saves them in an `assets` folder beside the document and inserts the links. Change the folder name in Settings → Files.
+- Images next to text appear in the preview at their own size instead of shrinking to the line height.
+
+### Search
+
+- Find text in all documents of a project, including unsaved edits. Press Command+Option+Shift+F on macOS or Ctrl+Alt+Shift+F on Windows and Linux.
+- Find shows the first match while you type. It starts from the cursor, or from the visible part of the preview.
+- Find in the preview highlights every match instead of the whole paragraph and keeps the current one clear of the search bar.
+- Find Next scrolls to matches far from the visible text. Whole-word search with a regular expression tries every alternative.
+
+### Layout
+
+- Drag the right edge of the sidebar to change its width. Show or hide Workspace and Outline separately and drag the divider between them.
+- Changing the font size updates the editor and the preview together by default. Turn off Sync Editor and Preview Font Size in Settings → Text & Layout to set them separately.
+
+### Fixes
+
+- One unreadable open file no longer blocks opening or saving other documents.
+- Quitting asks about unsaved documents when macOS requests it from the Dock or at logout, and no longer gets stuck when a window is busy.
+- Opening a file while Texodus is running passes it to the open app.
+- An unrecognized setting resets only itself and leaves a copy of the original settings file.
+- New files get the usual permissions, so other users and programs can read them where the system allows it.
+- Files and folders can be renamed by changing only letter case. The file tree keeps its root after a rename or move.
+- Prices and shell variables with dollar signs stay text instead of turning into formulas.
+- Color swatches appear only for six-digit values such as `#123456`.
+- Enter continues lists more predictably, and block formats work on an empty line.
+- HTML and PDF export recognizes Mermaid blocks regardless of letter case.
 
 ## 5.0.0
 

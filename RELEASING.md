@@ -12,18 +12,18 @@ GitHub Actions builds Windows and Linux packages. The local macOS release script
 
 Push the reviewed changes to master and check **Native checks**. To test packaging before tagging, run **Actions → Desktop packages → Run workflow** on master. Download the two workflow artifacts to test on clean x64 machines. Manual runs do not create or modify a release.
 
-After verification, tag the tested commit. For 5.0.0, run:
+After verification, tag the tested commit. For 5.1.0, run:
 
 ```sh
-git tag -a v5.0.0 -m "Texodus 5.0.0"
-git push origin refs/tags/v5.0.0
+git tag -a v5.1.0 -m "Texodus 5.1.0"
+git push origin refs/tags/v5.1.0
 ```
 
 The tag must match the native package version. Both packaging jobs must succeed before the workflow creates a draft with [RELEASE_NOTES.md](RELEASE_NOTES.md). A rerun updates only these four files in the draft and refuses to change a published release.
 
-- `Texodus-5.0.0-x64-setup.exe` (unsigned Windows NSIS installer)
-- `Texodus-5.0.0_amd64.deb`
-- `Texodus-5.0.0-x86_64.AppImage`
+- `Texodus-5.1.0-x64-setup.exe` (unsigned Windows NSIS installer)
+- `Texodus-5.1.0_amd64.deb`
+- `Texodus-5.1.0-x86_64.AppImage`
 - `SHA256SUMS.txt` for the three packages above
 
 Test installation, opening and saving Markdown, and uninstallation. On Linux, test the AppImage separately. If a job fails, inspect the logs before retrying. Do not publish a partial release.
@@ -54,10 +54,10 @@ For additional testing, run `xcrun swift scripts/check-dialogs-macos.swift` from
 
 ## Publish after approval
 
-Edit the existing draft and attach the three files in `target/notary-<build>/assets/`. Do not upload notarization logs, credentials or test archives. For version 5.0.0, use tag `v5.0.0` and the [release notes](RELEASE_NOTES.md).
+Edit the existing draft and attach the three files in `target/notary-<build>/assets/`. Do not upload notarization logs, credentials or test archives. For version 5.1.0, use tag `v5.1.0` and the [release notes](RELEASE_NOTES.md).
 
-- `Texodus-5.0.0-arm64.dmg`
-- `Texodus-5.0.0-arm64.dmg.sha256`
+- `Texodus-5.1.0-arm64.dmg`
+- `Texodus-5.1.0-arm64.dmg.sha256`
 - `appcast.xml`
 
 Verify the DMG checksum before uploading. The GitHub release must be marked latest for the app's [feed URL](https://github.com/w512/texodus/releases/latest/download/appcast.xml) to resolve to it. Confirm that the draft contains all seven assets before publishing.

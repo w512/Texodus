@@ -4,7 +4,7 @@
 
 Texodus is a native Markdown editor for **macOS, Windows and Linux**, written in Rust with GPUI. Write in a single column, preview the finished document, or keep both views in sync as you edit.
 
-[Download from GitHub Releases](https://github.com/w512/texodus/releases) · [What's new in 5.0](CHANGELOG.md) · [Build from source](#build-from-source)
+[Download from GitHub Releases](https://github.com/w512/texodus/releases) · [What's new in 5.1](CHANGELOG.md) · [Build from source](#build-from-source)
 
 ![A field notebook in Texodus with a workspace, Markdown source, a rendered table and interactive tasks](screenshots/editor.png)
 
@@ -14,7 +14,7 @@ Download the package for your system from [GitHub Releases](https://github.com/w
 
 - **macOS 12+ on Apple Silicon** — Open the DMG and drag Texodus to Applications.
 - **Windows x64** — Run the per-user NSIS installer ending in `-x64-setup.exe`. The installer is unsigned.
-- **Linux x86-64** — On Ubuntu 24.04, run `sudo apt install ./Texodus-5.0.0_amd64.deb` or make the AppImage executable with `chmod +x Texodus-5.0.0-x86_64.AppImage` and launch it. Both packages are built on Ubuntu 24.04. Older distributions may lack the required glibc version.
+- **Linux x86-64** — On Ubuntu 24.04, run `sudo apt install ./Texodus-5.1.0_amd64.deb` or make the AppImage executable with `chmod +x Texodus-5.1.0-x86_64.AppImage` and launch it. Both packages are built on Ubuntu 24.04. Older distributions may lack the required glibc version.
 
 **Upgrading from 4.x?** Save your drafts to files before replacing the app. Open your Markdown files directly in version 5. The new editor starts with its own preferences and session.
 
