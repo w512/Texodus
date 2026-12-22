@@ -28,6 +28,12 @@ pub(super) struct Search {
     pub(super) error: Option<String>,
     pending: Option<Pending>,
     resume: Option<usize>,
+    /// The query changed, so show its first match when the results arrive.
+    follow: bool,
+    /// Where following started (a byte, or a block in the preview) and the place it
+    /// moved to. While the user stays there, a longer or corrected query starts over
+    /// from the same origin.
+    origin: Option<(usize, std::ops::Range<usize>)>,
     task: Option<Task<()>>,
     _changes: Vec<Subscription>,
 }
@@ -55,6 +61,7 @@ impl Desk {
         } else {
             String::new()
         };
+        let has_query = !initial.is_empty();
         let input = cx.new(|cx| {
             InputState::new(w, cx)
                 .placeholder("Find…")
@@ -65,10 +72,11 @@ impl Desk {
         let changes = [&input, &replacement]
             .into_iter()
             .map(|field| {
-                cx.subscribe_in(field, w, |d, _, event: &InputEvent, w, cx| {
+                cx.subscribe_in(field, w, |d, field, event: &InputEvent, w, cx| {
                     if matches!(event, InputEvent::Change) {
                         if let Some(s) = &mut d.writing.search {
                             s.resume = None;
+                            s.follow |= *field == s.input;
                         }
                         d.search_matches(w, cx);
                     }
@@ -94,6 +102,8 @@ impl Desk {
             error: None,
             pending: None,
             resume: None,
+            follow: has_query,
+            origin: None,
             task: None,
             _changes: changes,
         });
@@ -222,6 +232,7 @@ impl Desk {
                     d.select_match(range, w, cx);
                     focus.focus(w, cx);
                 }
+                d.follow_query(w, cx);
                 let pending = d.writing.search.as_mut().and_then(|s| s.pending.take());
                 match pending {
                     Some(Pending::Next(back)) => d.find_next(back, w, cx),
@@ -273,6 +284,69 @@ impl Desk {
                 let selection = self.tabs.current().view.input.read(cx).selected_range();
                 search::beside(&s.matches, &selection, back).unwrap_or(0)
             }
+        };
+        s.origin = s.preview.then(|| {
+            (
+                s.preview_blocks[ix],
+                s.preview_blocks[ix]..s.preview_blocks[ix],
+            )
+        });
+        self.show_found(ix, w, cx);
+    }
+    /// Show the first match of a query that is being typed.
+    fn follow_query(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let doc = self.tabs.current();
+        let Some(s) = &mut self.writing.search else {
+            return;
+        };
+        // Never take the focus from someone who has returned to the document.
+        if !std::mem::take(&mut s.follow) || !s.input.focus_handle(cx).is_focused(w) {
+            return;
+        }
+        match s.pending {
+            None => {}
+            // Enter pressed before the results arrived asks for this first match.
+            Some(Pending::Next(false)) => s.pending = None,
+            Some(_) => return,
+        }
+        if s.preview {
+            let scroll = &doc.view.scroll;
+            let origin = match &s.origin {
+                Some((origin, last))
+                    if scroll
+                        .bounds_for_item(last.start)
+                        .is_some_and(|b| b.intersects(&scroll.viewport_bounds())) =>
+                {
+                    *origin
+                }
+                _ => scroll.logical_scroll_top().item_ix,
+            };
+            if s.matches.is_empty() {
+                return;
+            }
+            let ix = s.preview_blocks.partition_point(|&b| b < origin) % s.matches.len();
+            s.origin = Some((origin, s.preview_blocks[ix]..s.preview_blocks[ix]));
+            self.show_found(ix, w, cx);
+            return;
+        }
+        let input = doc.view.input.clone();
+        let selection = input.read(cx).selected_range();
+        let moved = s.origin.as_ref().filter(|(_, last)| *last == selection);
+        let origin = moved.map_or(selection.start, |(origin, _)| *origin);
+        if let Some(ix) = search::at_or_after(&s.matches, origin) {
+            s.origin = Some((origin, s.matches[ix].range.clone()));
+            self.show_found(ix, w, cx);
+        } else if moved.is_some() {
+            // Do not leave a match of the previous query selected.
+            s.origin = Some((origin, origin..origin));
+            let field = s.input.focus_handle(cx);
+            input.update(cx, |state, cx| state.set_selection(origin..origin, w, cx));
+            field.focus(w, cx);
+        }
+    }
+    fn show_found(&mut self, ix: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.writing.search else {
+            return;
         };
         s.selected = Some(ix);
         if s.preview {
@@ -542,6 +616,7 @@ impl Desk {
                             |d, w, cx| {
                                 if let Some(s) = &mut d.writing.search {
                                     s.options.case_sensitive = !s.options.case_sensitive;
+                                    s.follow = true;
                                 }
                                 d.search_matches(w, cx)
                             },
@@ -553,6 +628,7 @@ impl Desk {
                             |d, w, cx| {
                                 if let Some(s) = &mut d.writing.search {
                                     s.options.whole_word = !s.options.whole_word;
+                                    s.follow = true;
                                 }
                                 d.search_matches(w, cx)
                             },
@@ -564,6 +640,7 @@ impl Desk {
                             |d, w, cx| {
                                 if let Some(s) = &mut d.writing.search {
                                     s.options.regex = !s.options.regex;
+                                    s.follow = true;
                                 }
                                 d.search_matches(w, cx)
                             },

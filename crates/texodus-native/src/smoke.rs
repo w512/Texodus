@@ -980,6 +980,37 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         key!("cmd-alt-shift-f");
         key!("escape");
         assert!(view!(|d,_,_|d.finder.is_none()));
+        // Typing a query shows its first match and keeps the focus in the field.
+        view!(|d,w,cx|d.tabs.current().view.input.update(cx,|s,cx|{s.set_selection(0..0,w,cx);s.set_scroll_offset(point(px(0.),px(0.)),cx)}));
+        key!("cmd-f");
+        macro_rules! found{($text:expr)=>{view!(|d,w,cx|{let s=d.writing.search.as_ref().unwrap();let i=d.tabs.current().view.input.read(cx);s.input.focus_handle(cx).is_focused(w)&&i.selected_value().as_str()==$text})}}
+        for key in ["p","a"]{key!(key);}
+        until!(found!("Pa"));
+        let first=view!(|d,_,cx|d.tabs.current().view.input.read(cx).selected_range());
+        key!("backspace");key!("backspace");
+        until!(found!(""));
+        for key in ["t","a","i","l"]{key!(key);}
+        until!(found!("Tail"));
+        until!(view!(|d,_,cx|{let s=d.tabs.current().view.input.read(cx);s.range_to_bounds(&s.selected_range()).is_some()}));
+        // A corrected query starts over from the original place, Enter goes on from it.
+        for _ in 0..4{key!("backspace");}
+        for key in ["p","a"]{key!(key);}
+        until!(found!("Pa")&&view!(|d,_,cx|d.tabs.current().view.input.read(cx).selected_range()==first));
+        key!("enter");
+        until!(found!("Pa")&&view!(|d,_,cx|d.tabs.current().view.input.read(cx).selected_range().start>first.start));
+        key!("escape");
+        // The preview follows too.
+        view!(|d,w,cx|d.run(Op::Preview,w,cx));
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
+        view!(|d,_,cx|{d.tabs.current().view.scroll.scroll_to(ListOffset{item_ix:0,offset_in_item:px(0.)});cx.notify()});
+        pause!(200);
+        key!("cmd-f");
+        view!(|d,w,cx|d.writing.search.as_ref().unwrap().input.update(cx,|s,cx|s.set_value("",w,cx)));
+        for key in ["t","a","i","l"]{key!(key);}
+        until!(view!(|d,_,_|{let s=d.writing.search.as_ref().unwrap();s.selected==Some(0)&&!s.reveal.get()&&d.tabs.current().view.scroll.logical_scroll_top().item_ix>20}));
+        capture!("preview-typing.png");
+        key!("escape");
+        view!(|d,w,cx|d.run(Op::Editor,w,cx));
         // Find in the document also scrolls to a distant match.
         view!(|d,w,cx|d.tabs.current().view.input.update(cx,|s,cx|{s.set_selection(0..0,w,cx);s.set_scroll_offset(point(px(0.),px(0.)),cx)}));
         until!(!view!(|d,_,cx|{let s=d.tabs.current().view.input.read(cx);s.range_to_bounds(&(s.text().len()..s.text().len())).is_some()}));
