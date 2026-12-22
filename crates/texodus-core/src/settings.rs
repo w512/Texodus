@@ -49,6 +49,57 @@ pub enum Typeface {
     Serif,
     Courier,
 }
+/// The name of a single folder that is valid on every supported system.
+/// Stored inline, so that settings stay `Copy`.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub struct FolderName {
+    bytes: [u8; Self::MAX],
+    len: u8,
+}
+impl FolderName {
+    const MAX: usize = 120;
+    pub fn new(name: &str) -> Option<Self> {
+        let name = name.trim();
+        if name.is_empty()
+            || name.len() > Self::MAX
+            || name.ends_with('.')
+            || name.contains(|c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c))
+        {
+            return None;
+        }
+        let mut bytes = [0; Self::MAX];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Some(Self {
+            bytes,
+            len: name.len() as u8,
+        })
+    }
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+impl Default for FolderName {
+    fn default() -> Self {
+        Self::new("assets").unwrap()
+    }
+}
+impl std::fmt::Debug for FolderName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_str().fmt(f)
+    }
+}
+impl TryFrom<String> for FolderName {
+    type Error = &'static str;
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(&name).ok_or("Expected a folder name")
+    }
+}
+impl From<FolderName> for String {
+    fn from(name: FolderName) -> Self {
+        name.as_str().into()
+    }
+}
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
@@ -73,6 +124,8 @@ pub struct Settings {
     pub workspace_share: u16,
     pub auto_save: bool,
     pub restore_session: bool,
+    /// Folder beside the document for pasted and dropped images.
+    pub image_folder: FolderName,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -96,6 +149,7 @@ impl Default for Settings {
             workspace_share: 500,
             auto_save: false,
             restore_session: true,
+            image_folder: FolderName::default(),
         }
     }
 }

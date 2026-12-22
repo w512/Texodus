@@ -2193,7 +2193,8 @@ impl InputState {
         self.selected_range.into()
     }
 
-    pub(crate) fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+    /// Return the byte offset of the text closest to a window position.
+    pub fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
         // If the text is empty, always return 0
         if self.text.len() == 0 {
             return 0;

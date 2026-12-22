@@ -890,6 +890,66 @@ fn workspace_create_move_never_replaces_files_and_preserves_bytes() {
 }
 
 #[test]
+fn images_are_stored_beside_the_document_without_replacing_files() {
+    use texodus_core::{assets, preview};
+    let dir = tempdir().unwrap();
+    let doc = dir.path().join("note.md");
+    fs::write(&doc, "").unwrap();
+    let store = |name: &str, bytes: &[u8]| assets::store(&doc, "my media", name, "png", bytes);
+    assert_eq!(store("image", b"one").unwrap(), "my%20media/image.png");
+    assert_eq!(store("image", b"two").unwrap(), "my%20media/image-2.png");
+    // Pasting the same image again does not multiply files.
+    assert_eq!(store("image", b"one").unwrap(), "my%20media/image.png");
+    let folder = dir.path().join("my media");
+    assert_eq!(fs::read(folder.join("image.png")).unwrap(), b"one");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+    for (name, url) in [
+        ("Снимок 10:15 (2)", "my%20media/Снимок-10-15-%282%29.png"),
+        ("../../up", "my%20media/-..-up.png"),
+        ("100% #1", "my%20media/100%25-%231.png"),
+        ("...", "my%20media/image-3.png"),
+    ] {
+        assert_eq!(store(name, name.as_bytes()).unwrap(), url);
+        // The preview finds the file by the same link.
+        let path = preview::image_path(Some(&doc), url).unwrap();
+        assert_eq!(fs::read(path).unwrap(), name.as_bytes());
+    }
+    assert!(store(&"я".repeat(300), b"long").is_ok());
+    let source = assets::markdown("a [b]", "my%20media/%282%29.png");
+    assert_eq!(source, r"![a \[b\]](my%20media/%282%29.png)");
+    assert!(texodus_core::export::html("", &parse(&source)).contains("a [b]"));
+    fs::write(dir.path().join("file"), "keep").unwrap();
+    assert!(assets::store(&doc, "file", "image", "png", b"x").is_err());
+    assert_eq!(
+        assets::nearby(&doc, &folder.join("image.png")).unwrap(),
+        "my%20media/image.png"
+    );
+    assert!(assets::nearby(&folder.join("other.md"), &doc).is_none());
+}
+
+#[test]
+fn image_folder_setting_accepts_only_one_folder_name() {
+    use texodus_core::settings::FolderName;
+    assert_eq!(Settings::default().image_folder.as_str(), "assets");
+    for bad in ["", " ", ".", "..", "a/b", r"a\b", "a:b", "dir.", "a\nb"] {
+        assert!(FolderName::new(bad).is_none(), "{bad:?}");
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let prefs = Settings {
+        image_folder: FolderName::new(" Вложения ").unwrap(),
+        ..Settings::default()
+    };
+    prefs.store(&path).unwrap();
+    assert!(fs::read_to_string(&path).unwrap().contains(r#""Вложения""#));
+    assert_eq!(Settings::load(&path), (prefs, None));
+    fs::write(&path, r#"{"size":20,"image_folder":"../x"}"#).unwrap();
+    let (prefs, warning) = Settings::load(&path);
+    assert_eq!((prefs.size, prefs.image_folder.as_str()), (20, "assets"));
+    assert!(warning.unwrap().contains("image_folder"));
+}
+
+#[test]
 fn rename_can_change_only_letter_case() {
     use texodus_core::workspace as ws;
     let dir = tempdir().unwrap();

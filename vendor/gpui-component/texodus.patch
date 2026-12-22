@@ -78,12 +78,10 @@
              selected_range: Selection::default(),
              search_panel: None,
              searchable: false,
-@@ -994,7 +1004,55 @@
-     pub fn cursor_surrounding_lines(mut self, lines: Option<usize>) -> Self {
-         self.cursor_surrounding_lines = lines;
+@@ -996,6 +1006,54 @@
          self
-+    }
-+
+     }
+ 
 +    /// Transform committed single-character text before insertion. IME composition is excluded.
 +    pub fn typing_transform(
 +        mut self,
@@ -110,7 +108,7 @@
 +        self.update_preferred_column();
 +        self.focus(window, cx);
 +        cx.notify();
-     }
++    }
 +    /// Apply one explicit edit as one isolated undo transaction.
 +    pub fn replace_transaction(
 +        &mut self,
@@ -131,9 +129,10 @@
 +        self.history.checkpoint();
 +        self.set_selection(selection, window, cx);
 +    }
- 
++
      /// Update [`Self::cursor_surrounding_lines`] after construction.
      pub fn set_cursor_surrounding_lines(
+         &mut self,
 @@ -1212,7 +1270,11 @@
      pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
          self.focus_handle.focus(window, cx);
@@ -184,10 +183,12 @@
          self.history.ignore = true;
          if let Some(changes) = self.history.redo() {
              for change in changes {
-@@ -2073,6 +2138,39 @@
+@@ -2071,6 +2136,39 @@
+     /// Current scroll offset of the editor viewport.
+     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
          self.scroll_handle.offset()
-     }
- 
++    }
++
 +    /// Current source row at the viewport top, derived from the actual scroll offset.
 +    /// Unlike visible_row_range this does not wait for a subsequent layout frame.
 +    pub fn scroll_top_row(&self) -> Option<usize> {
@@ -219,12 +220,20 @@
 +            gpui::point(self.scroll_offset().x, -layout.line_height * y),
 +            cx,
 +        );
-+    }
-+
+     }
+ 
      /// Set scroll offset of the editor viewport.
-     ///
-     /// The offset will be clamped to the valid range, and applied after the next layout.
-@@ -2294,9 +2392,13 @@
+@@ -2095,7 +2193,8 @@
+         self.selected_range.into()
+     }
+ 
+-    pub(crate) fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
++    /// Return the byte offset of the text closest to a window position.
++    pub fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+         // If the text is empty, always return 0
+         if self.text.len() == 0 {
+             return 0;
+@@ -2294,9 +2393,13 @@
              && window.is_window_active()
      }
  
@@ -240,7 +249,7 @@
          });
          cx.emit(InputEvent::Focus);
      }
-@@ -2771,6 +2873,19 @@
+@@ -2771,6 +2874,19 @@
      ) {
          if self.disabled {
              return;

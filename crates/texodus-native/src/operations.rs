@@ -33,6 +33,7 @@ impl Desk {
         windows::operation_ended(&self.profile.directory, cx);
         self.message = error;
         self.discard.clear();
+        self.pending_images.clear();
         cx.notify()
     }
     /// Auto Save runs unasked, so it must not hide a message the user has not read.
@@ -131,7 +132,7 @@ impl Desk {
             self.choose(self.tabs.active, as_new, After::Stay, w, cx)
         }
     }
-    fn choose(
+    pub(super) fn choose(
         &mut self,
         id: Id,
         as_new: bool,
@@ -246,7 +247,11 @@ impl Desk {
                         desk.schedule(stamp.id, w, cx)
                     }
                     if matches!(after, After::Stay | After::Auto) {
-                        desk.end_save(after, cx)
+                        let images = std::mem::take(&mut desk.pending_images);
+                        desk.end_save(after, cx);
+                        if !images.is_empty() && stamp.id == desk.tabs.active {
+                            desk.add_images(images, w, cx);
+                        }
                     } else if clean {
                         desk.finish(stamp, after, w, cx)
                     } else {

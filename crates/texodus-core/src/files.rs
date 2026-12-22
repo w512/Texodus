@@ -93,6 +93,16 @@ pub fn same(a: &Path, b: &Path) -> bool {
     #[cfg(not(unix))]
     same_file::is_same_file(a, b).unwrap_or(false)
 }
+/// A temporary file with the usual permissions of a new file, limited by umask.
+pub(crate) fn new_file() -> tempfile::Builder<'static, 'static> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    builder
+}
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if !path.metadata()?.is_file() {
         return Err(io::Error::other("Expected a regular file"));
@@ -150,14 +160,12 @@ impl WriteRequest {
                 return Err(io::Error::other("File is open in another tab"));
             }
         }
-        let mut builder = tempfile::Builder::new();
-        // New files get the usual permissions, limited by umask. Replacements stay
-        // private until the original permissions are copied.
-        #[cfg(unix)]
-        if self.expected.is_none() {
-            use std::os::unix::fs::PermissionsExt;
-            builder.permissions(fs::Permissions::from_mode(0o666));
-        }
+        // Replacements stay private until the original permissions are copied.
+        let builder = if self.expected.is_none() {
+            new_file()
+        } else {
+            tempfile::Builder::new()
+        };
         let mut tmp = builder.tempfile_in(
             path.parent()
                 .ok_or_else(|| io::Error::other("Missing parent"))?,

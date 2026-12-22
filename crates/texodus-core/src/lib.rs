@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod document;
 pub mod export;
 pub mod files;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Paste a screenshot or drop image files on the editor to save them beside the document and insert links. Set the folder name in Settings → Files.
+
 ## 5.0.0
 
 The first native Rust and GPUI release of Texodus targets macOS 12 and later on Apple Silicon, Windows x64 and Linux x86-64. The desktop app no longer requires a webview or a JavaScript build toolchain.

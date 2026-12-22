@@ -69,6 +69,10 @@ PreparedMarkdown assumes the caller has applied its content policy. The generic 
 
 - InputElement schedules focus cleanup only for unfocused inputs and captures the entity ID. A deferred frame can otherwise retain the closed input and its document while the window is inactive. Run python3 scripts/check-memory-macos.py from the Texodus workspace to exercise repeated open and close cycles.
 
+## Additions after Texodus 5.0.0
+
+- InputState::index_for_mouse_position is public, so files dropped on the editor are inserted at the pointer.
+
 ## Maintenance and verification
 
 Keep GPUI, GPUI Component and assets revisions explicit. On upgrade, rebase texodus.patch onto the new upstream sources, compare the reduced manifest and update the provenance here.

@@ -6,6 +6,7 @@ mod editor;
 mod exporting;
 mod formula;
 mod highlighting;
+mod images;
 mod instance;
 mod lifecycle;
 mod menu;
@@ -67,6 +68,8 @@ struct Desk {
     restoring: bool,
     busy: bool,
     discard: Vec<Stamp>,
+    /// Images waiting for a new document to be saved.
+    pending_images: Vec<images::Source>,
     message: Option<String>,
     checkpoint: Option<Task<()>>,
     job: Option<Task<()>>,
@@ -103,6 +106,7 @@ impl Desk {
             restoring: true,
             busy: false,
             discard: vec![],
+            pending_images: vec![],
             message,
             checkpoint: None,
             job: None,
@@ -488,8 +492,13 @@ impl Render for Desk {
         v_flex()
             .relative()
             .size_full()
-            .on_drop(cx.listener(|d, paths: &ExternalPaths, w, cx| {
-                d.open_many(paths.paths().to_vec(), w, cx)
+            .on_drop(
+                cx.listener(|d, paths: &ExternalPaths, w, cx| d.drop_files(paths.paths(), w, cx)),
+            )
+            .capture_action(cx.listener(|d, _: &gpui_component::input::Paste, w, cx| {
+                if d.paste_images(w, cx) {
+                    cx.stop_propagation();
+                }
             }))
             .track_focus(&self.focus)
             .when(layout == Layout::Preview, |b| {

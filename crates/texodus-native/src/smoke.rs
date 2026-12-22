@@ -5,8 +5,17 @@ use std::time::{Duration, Instant};
 
 pub(super) struct PreviewCopy(pub String);
 impl Global for PreviewCopy {}
+/// Replaces the system clipboard, which belongs to the user.
+pub(super) struct TestClipboard(pub ClipboardItem);
+impl Global for TestClipboard {}
 
 pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
+    // A failed check is an ordinary test failure, not a crash report for the user.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::exit(101);
+    }));
     cx.spawn_in(w, async move |this, cx| {
         macro_rules! pause {
             ($ms:expr) => {
@@ -47,8 +56,9 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         }
         macro_rules! key {
             ($name:expr) => {{
-                view!(|_, w, cx| w.defer(cx, |w, cx| {
-                    w.dispatch_keystroke(Keystroke::parse($name).unwrap(), cx);
+                let stroke=Keystroke::parse($name).unwrap();
+                view!(|_, w, cx| w.defer(cx, move |w, cx| {
+                    w.dispatch_keystroke(stroke, cx);
                 }));
                 pause!(160);
             }};
@@ -431,6 +441,22 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
                 until!(view!(|d,_,_|d.prefs.preview_font_size()==base+1 && d.prefs.size==base));
                 settings_click!(752.,267.);
                 until!(view!(|d,_,_|d.prefs.sync_font_size && d.prefs.preview_font_size()==base));
+                settings_click!(74.,155.);
+                settings_click!(690.,118.);
+                for key in ["cmd-a","p","i","c","s","/"]{
+                    h.update(cx,|_,w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);}).unwrap();
+                }
+                pause!(250);
+                // An invalid name is explained and not applied.
+                assert_eq!(view!(|d,_,_|d.prefs.image_folder.as_str().to_owned()),"pics");
+                let frame=h.update(cx,|_,w,_|w.render_to_image().unwrap()).unwrap();
+                let png=root.join("files-settings.png");
+                cx.background_executor().spawn(async move{frame.save(png).unwrap()}).await;
+                for key in ["cmd-a","backspace"]{
+                    h.update(cx,|_,w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);}).unwrap();
+                }
+                until!(view!(|d,_,_|d.prefs.image_folder.as_str()=="assets"));
+                eprintln!("Image folder setting OK");
                 settings_click!(73.,76.);
                 settings_click!(260.,85.);
                 settings_click!(660.,36.);
@@ -945,6 +971,43 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         until!(view!(|d,_,_|!d.busy&&d.tabs.current().title()!="notice.md"));
         view!(|d,w,cx|d.activate(alpha_id,w,cx));
         eprintln!("Auto Save keeps the current message OK");
+        let png=fs::read(root.join("media/bands.png")).unwrap_or_else(|_|include_bytes!("../../../assets/icon-128.png").to_vec());
+        view!(|d,w,cx|{d.tabs.blank(Pane::new("",w,cx));d.activate(d.tabs.active,w,cx);d.run(Op::Split,w,cx)});
+        // The Save panel is native, so complete the save the way it does.
+        let picture=root.join("pasted.md");
+        view!(|d,w,cx|{
+            assert!(d.begin(cx));
+            d.pending_images=vec![images::Source::Data(png.clone())];
+            let (stamp,request)=d.tabs.prepare(d.tabs.active,String::new(),Some(picture.clone())).unwrap();
+            d.write(stamp,request,operations::After::Stay,w,cx);
+        });
+        until!(view!(|d,_,cx|!d.busy&&d.tabs.current().view.input.read(cx).value().as_str()=="![](assets/image.png)"));
+        assert_eq!(fs::read(root.join("assets/image.png")).unwrap(),png);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)&&d.tabs.current().view.page.image_key("assets/image.png").is_some()));
+        capture!("pasted-image.png");
+        key!("cmd-z");
+        assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).value().to_string()),"");
+        view!(|d,w,cx|{
+            cx.set_global(TestClipboard(ClipboardItem{entries:vec![ClipboardEntry::Image(gpui::Image::from_bytes(gpui::ImageFormat::Png,png.clone()))]}));
+            d.document_focus(cx).focus(w,cx);
+        });
+        key!("cmd-v");
+        until!(view!(|d,_,cx|!d.busy&&d.tabs.current().view.input.read(cx).value().as_str()=="![](assets/image.png)"));
+        view!(|_,_,cx|{cx.remove_global::<TestClipboard>();});
+        // Dropped images go under the pointer; the text after it stays.
+        let dropped=root.join("Рисунок 1.png");
+        fs::write(&dropped,&png).unwrap();
+        view!(|d,w,cx|{
+            d.tabs.current().view.input.update(cx,|s,cx|s.set_selection(0..0,w,cx));
+            d.drop_files(std::slice::from_ref(&dropped),w,cx);
+        });
+        until!(view!(|d,_,cx|!d.busy&&d.tabs.current().view.input.read(cx).value().contains("![Рисунок 1](Рисунок%201.png)")));
+        view!(|d,w,cx|d.save(false,w,cx));
+        until!(view!(|d,_,_|!d.busy&&!d.tabs.current().dirty()));
+        view!(|d,w,cx|d.close(false,w,cx));
+        until!(view!(|d,_,_|!d.busy&&d.tabs.current().title()!="pasted.md"));
+        view!(|d,w,cx|{d.run(Op::Editor,w,cx);d.activate(alpha_id,w,cx)});
+        eprintln!("Paste and drop images / new document / preview / Undo OK");
         // Quit must see a reload in progress, or it would wait forever for this window.
         other!(|d:&mut Desk,w:&mut Window,cx:&mut Context<Desk>|{
             assert!(!windows::any_busy(cx));
@@ -1415,7 +1478,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         });
         until!(view!(|d,_,_|d.writing.search.as_ref().is_some_and(|s|s.matches.len()==1)));
         key!("enter");
-        assert!(view!(|d,_,_|d.effective_layout()==Layout::Preview&&d.writing.search.as_ref().unwrap().selected==Some(0)));
+        let found=view!(|d,w,cx|{let s=d.writing.search.as_ref().unwrap();(d.effective_layout()==Layout::Preview,s.preview,s.selected,s.matches.len(),s.input.focus_handle(cx).is_focused(w),s.error.clone())});
+        assert!(found.0&&found.2==Some(0),"{found:?}");
         assert!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>0));
         capture!("preview-search.png");
         key!("escape");

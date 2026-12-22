@@ -3,13 +3,14 @@ use gpui_component::{
     Colorize as _, Icon, IconName,
     input::{Input, InputEvent},
 };
-use texodus_core::settings::Typeface;
+use texodus_core::settings::{FolderName, Typeface};
 
 struct Preferences {
     prefs: Settings,
     owner: WeakEntity<Desk>,
     parent: AnyWindowHandle,
     search: Entity<InputState>,
+    image_folder: Entity<InputState>,
     section: Section,
     scroll: ScrollHandle,
 }
@@ -51,6 +52,23 @@ impl Desk {
                     )
                     .detach();
                     search.focus_handle(cx).focus(w, cx);
+                    let image_folder = cx.new(|cx| {
+                        InputState::new(w, cx)
+                            .placeholder(FolderName::default().as_str().to_owned())
+                            .default_value(prefs.image_folder.as_str().to_owned())
+                    });
+                    cx.subscribe(
+                        &image_folder,
+                        |view: &mut Preferences, field, event: &InputEvent, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                if let Some(name) = image_folder_name(&field.read(cx).value()) {
+                                    view.change(|s| s.image_folder = name, cx);
+                                }
+                                cx.notify();
+                            }
+                        },
+                    )
+                    .detach();
                     // Reading Desk during render would associate its async work with this window.
                     if let Some(desk) = owner.upgrade() {
                         cx.observe(&desk, |view: &mut Preferences, d, cx| {
@@ -67,6 +85,7 @@ impl Desk {
                         owner: owner.clone(),
                         parent,
                         search,
+                        image_folder,
                         section: Section::Appearance,
                         scroll: ScrollHandle::new(),
                     }
@@ -81,6 +100,14 @@ impl Desk {
                 }
             });
         });
+    }
+}
+/// An empty field stands for the default name.
+fn image_folder_name(value: &str) -> Option<FolderName> {
+    if value.trim().is_empty() {
+        Some(FolderName::default())
+    } else {
+        FolderName::new(value)
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -432,6 +459,35 @@ impl Preferences {
                 cx
             )
         );
+        let valid = image_folder_name(&self.image_folder.read(cx).value()).is_some();
+        row!(
+            Files,
+            "files image folder assets attachments paste drop",
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .flex_shrink_0()
+                        .child("Image folder")
+                        .child(div().w(px(220.)).child(Input::new(&self.image_folder)))
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(if valid {
+                            t.muted_foreground
+                        } else {
+                            t.danger
+                        })
+                        .child(if valid {
+                            "Pasted and dropped images are saved in this folder beside the document."
+                        } else {
+                            "Enter a single folder name without special characters."
+                        })
+                )
+        );
         #[cfg(target_os = "macos")]
         if updater::ready() {
             let enabled = updater::automatic();
@@ -558,6 +614,8 @@ impl Render for Preferences {
                     .on_click(cx.listener(move |v, _, w, cx| {
                         v.section = section;
                         v.search.update(cx, |s, cx| s.set_value("", w, cx));
+                        // A field of the previous section would keep the focus while hidden.
+                        v.search.focus_handle(cx).focus(w, cx);
                         v.scroll.scroll_to_top_of_item(0);
                         cx.notify();
                     })),
