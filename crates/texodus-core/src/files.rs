@@ -94,14 +94,17 @@ pub fn same(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
 }
 /// A temporary file with the usual permissions of a new file, limited by umask.
+#[cfg(unix)]
 pub(crate) fn new_file() -> tempfile::Builder<'static, 'static> {
+    use std::os::unix::fs::PermissionsExt;
     let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o666));
-    }
+    builder.permissions(fs::Permissions::from_mode(0o666));
     builder
+}
+/// Windows gives a new file the permissions of its folder.
+#[cfg(not(unix))]
+pub(crate) fn new_file() -> tempfile::Builder<'static, 'static> {
+    tempfile::Builder::new()
 }
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if !path.metadata()?.is_file() {
