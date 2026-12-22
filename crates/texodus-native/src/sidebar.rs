@@ -589,6 +589,27 @@ impl Sidebar {
             ..Default::default()
         }
     }
+    /// Follow a moved path, or forget a removed one (`to` is `None`). A root that
+    /// follows the current document is not part of the saved state, so keep it here.
+    pub(super) fn retarget(&mut self, from: &std::path::Path, to: Option<&std::path::Path>) {
+        let mut state = self.snapshot();
+        state.root = self.root.take();
+        if let Some(to) = to {
+            state.moved(from, to);
+        } else {
+            state.recent.retain(|p| !p.starts_with(from));
+            state.expanded.retain(|p| !p.starts_with(from));
+            state.selected.take_if(|p| p.starts_with(from));
+            if !self.pinned {
+                state.root.take_if(|p| p.starts_with(from));
+            }
+        }
+        *self = Self {
+            pinned: self.pinned,
+            overlay: self.overlay,
+            ..Self::restore(state)
+        };
+    }
 }
 impl Desk {
     pub(super) fn set_project(&mut self, path: PathBuf, w: &Window, cx: &mut Context<Self>) {
@@ -616,5 +637,46 @@ impl Desk {
         self.prefs.show_workspace = true;
         self.set_sidebar_visible(true, w, cx);
         self.persist(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sidebar;
+    use std::path::Path;
+    fn sidebar(pinned: bool) -> Sidebar {
+        Sidebar {
+            root: Some("/notes".into()),
+            pinned,
+            overlay: true,
+            expanded: ["/notes".into(), "/notes/sub".into()].into(),
+            selected: Some("/notes/a.md".into()),
+            recent: vec!["/notes/a.md".into()],
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn moving_a_file_keeps_the_tree_root() {
+        for pinned in [false, true] {
+            let mut side = sidebar(pinned);
+            side.retarget(Path::new("/notes/a.md"), Some(Path::new("/notes/sub/b.md")));
+            assert_eq!(side.root.as_deref(), Some(Path::new("/notes")));
+            assert_eq!(side.pinned, pinned);
+            assert!(side.overlay && side.expanded.contains(Path::new("/notes/sub")));
+            assert_eq!(side.selected.as_deref(), Some(Path::new("/notes/sub/b.md")));
+            assert_eq!(side.snapshot().root.is_some(), pinned);
+            // Another window can move a folder above this root.
+            side.retarget(Path::new("/notes"), Some(Path::new("/archive")));
+            assert_eq!(side.root.as_deref(), Some(Path::new("/archive")));
+        }
+    }
+    #[test]
+    fn removing_the_automatic_root_lets_the_tree_follow_the_document() {
+        let mut side = sidebar(false);
+        side.retarget(Path::new("/notes/sub"), None);
+        assert_eq!(side.root.as_deref(), Some(Path::new("/notes")));
+        assert!(!side.expanded.contains(Path::new("/notes/sub")));
+        side.retarget(Path::new("/notes"), None);
+        assert!(side.root.is_none() && side.selected.is_none() && side.recent.is_empty());
     }
 }

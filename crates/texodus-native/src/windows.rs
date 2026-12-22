@@ -122,10 +122,11 @@ fn open(
         state.root.join("windows").join(slot.to_string())
     };
     let appearance = (prefs.theme, prefs.scheme);
-    let mut prefs = if directory.join("settings.json").exists() {
-        Settings::load(&directory.join("settings.json")).0
+    let (mut prefs, warning) = if directory.join("settings.json").exists() {
+        let (prefs, problem) = Settings::load(&directory.join("settings.json"));
+        (prefs, warning.or(problem))
     } else {
-        prefs
+        (prefs, warning)
     };
     (prefs.theme, prefs.scheme) = appearance;
     let mut restore = Session::load(&directory.join("session.json")).unwrap_or_default();
@@ -296,6 +297,8 @@ fn cancel_quit(cx: &mut App) {
     if std::mem::take(&mut state.installing) {
         updater::finish(false);
     }
+    #[cfg(target_os = "macos")]
+    termination::reply(false);
 }
 /// Cancel the quit if this window was closing and stays open.
 pub(super) fn operation_ended(directory: &std::path::Path, cx: &mut App) {
@@ -365,6 +368,10 @@ fn next_quit(cx: &mut App) {
             #[cfg(target_os = "macos")]
             if std::mem::take(&mut state.installing) {
                 updater::finish(true);
+            }
+            #[cfg(target_os = "macos")]
+            if termination::reply(true) {
+                return;
             }
             cx.quit();
         }

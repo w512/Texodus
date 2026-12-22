@@ -22,6 +22,8 @@ mod sidebar;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod svg;
+#[cfg(target_os = "macos")]
+mod termination;
 mod themes;
 #[cfg(target_os = "macos")]
 mod updater;
@@ -729,6 +731,8 @@ fn main() {
         menu::bind(cx);
         menu::install(prefs, cx);
         windows::init(root, smoke, cx);
+        #[cfg(target_os = "macos")]
+        termination::start(cx);
         cx.set_global(reader::Images::default());
         cx.set_global(reader::InlineImages::default());
         cx.set_global(gpui_component::text::InlineImageMetricsHandler(

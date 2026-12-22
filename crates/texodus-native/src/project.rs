@@ -299,17 +299,7 @@ impl Desk {
                 }
             }
         }
-        let mut state = self.sidebar.snapshot();
-        if let Some(to) = to {
-            state.moved(from, to);
-        } else {
-            state.recent.retain(|p| !p.starts_with(from));
-            state.expanded.retain(|p| !p.starts_with(from));
-            if state.selected.as_ref().is_some_and(|p| p.starts_with(from)) {
-                state.selected = None;
-            }
-        }
-        self.sidebar = sidebar::Sidebar::restore(state);
+        self.sidebar.retarget(from, to);
         self.scan_folder(true, cx);
         self.refresh(cx);
         self.persist(cx);

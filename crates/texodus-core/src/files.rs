@@ -150,7 +150,15 @@ impl WriteRequest {
                 return Err(io::Error::other("File is open in another tab"));
             }
         }
-        let mut tmp = NamedTempFile::new_in(
+        let mut builder = tempfile::Builder::new();
+        // New files get the usual permissions, limited by umask. Replacements stay
+        // private until the original permissions are copied.
+        #[cfg(unix)]
+        if self.expected.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut tmp = builder.tempfile_in(
             path.parent()
                 .ok_or_else(|| io::Error::other("Missing parent"))?,
         )?;

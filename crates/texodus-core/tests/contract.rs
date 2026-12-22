@@ -152,6 +152,30 @@ fn aliases_and_permissions() {
 }
 #[cfg(unix)]
 #[test]
+fn new_files_get_usual_permissions_and_existing_ones_keep_theirs() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let usual = root.join("usual.md");
+    fs::write(&usual, "").unwrap();
+    let mut req = WriteRequest {
+        path: root.join("new.md"),
+        expected: None,
+        text: "one".into(),
+        format: Format::default(),
+        occupied: vec![],
+    };
+    assert!(matches!(req.save(), Ok(Outcome::Written(_))));
+    assert_eq!(mode(&req.path), mode(&usual));
+    fs::set_permissions(&req.path, fs::Permissions::from_mode(0o600)).unwrap();
+    req.expected = Some(hash("one"));
+    req.text = "two".into();
+    assert!(matches!(req.save(), Ok(Outcome::Written(_))));
+    assert_eq!(mode(&req.path), 0o600);
+}
+#[cfg(unix)]
+#[test]
 fn unreadable_open_file_does_not_block_other_documents() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempdir().unwrap();
@@ -284,6 +308,44 @@ fn settings_restore_and_recover() {
     let (s, msg) = Settings::load(&path);
     assert_eq!(s, Settings::default());
     assert!(msg.is_some())
+}
+
+#[test]
+fn unrecognized_settings_reset_alone_and_the_original_is_kept() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let copies = || {
+        fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| *p != path)
+            .collect::<Vec<_>>()
+    };
+    assert!(Settings::preserve_unreadable(&path).unwrap().is_none());
+    let source =
+        r#"{"theme":"Dark","scheme":"Future","size":300,"line_height":180,"added_later":[1]}"#;
+    fs::write(&path, source).unwrap();
+    let (prefs, warning) = Settings::load(&path);
+    assert_eq!(
+        prefs,
+        Settings {
+            theme: Theme::Dark,
+            line_height: 180,
+            ..Settings::default()
+        }
+    );
+    let warning = warning.unwrap();
+    assert!(warning.contains("scheme") && warning.contains("size"));
+    assert!(!warning.contains("theme") && !warning.contains("added_later"));
+    for damaged in [source, "{", "[]"] {
+        fs::write(&path, damaged).unwrap();
+        let copy = Settings::preserve_unreadable(&path).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), damaged);
+        fs::remove_file(copy).unwrap();
+    }
+    prefs.store(&path).unwrap();
+    assert!(Settings::preserve_unreadable(&path).unwrap().is_none());
+    assert!(copies().is_empty());
 }
 
 #[test]
@@ -913,6 +975,53 @@ fn formatting_toggles_preserve_unicode_and_block_context() {
     assert!(md::format("👩🏽‍💻", 0..4, Bold).is_none());
     assert!(apply("keep me", 0..7, Table).0.ends_with("keep me"));
     assert!(apply("keep me", 0..7, Rule).0.ends_with("keep me"));
+}
+#[test]
+fn block_formats_start_on_an_empty_line() {
+    use texodus_core::markdown::{self as md, Format::*};
+    for (command, expected) in [
+        (Bullet, "- "),
+        (Ordered, "1. "),
+        (Task, "- [ ] "),
+        (Quote, "> "),
+        (Heading(2), "## "),
+    ] {
+        for (source, at, before, after) in [("", 0, "", ""), ("one\n\ntwo", 4, "one\n", "\ntwo")] {
+            let e = md::format(source, at..at, command).unwrap();
+            let mut s = source.to_string();
+            s.replace_range(e.range, &e.text);
+            assert_eq!(s, format!("{before}{expected}{after}"));
+            let cursor = before.len() + expected.len();
+            assert_eq!(e.selection, cursor..cursor);
+            // The same command removes the marker again.
+            let e = md::format(&s, e.selection, command).unwrap();
+            s.replace_range(e.range, &e.text);
+            assert_eq!(s, source);
+        }
+    }
+    assert!(md::format("", 0..0, Paragraph).is_none());
+}
+#[test]
+fn enter_between_marker_and_text_keeps_the_marker() {
+    use texodus_core::markdown as md;
+    // The cursor is marked with a bar.
+    for (input, expected) in [
+        ("# |Title", "\n# |Title"),
+        ("a\n> ## |Title\nb", "a\n> \n> ## |Title\nb"),
+        ("- |item", "- \n- |item"),
+        ("  3. |item", "  3. \n  4. |item"),
+        ("* [x] |done", "* [ ] \n* [x] |done"),
+        ("> |text", "> \n> |text"),
+        ("- |\n- next", "|\n- next"),
+        ("# |", "|"),
+    ] {
+        let at = input.find('|').unwrap();
+        let mut s = input.replace('|', "");
+        let e = md::enter(&s, at..at).unwrap();
+        s.replace_range(e.range, &e.text);
+        s.insert(e.selection.start, '|');
+        assert_eq!(s, expected, "{input}");
+    }
 }
 #[test]
 fn smart_markdown_enter_indent_and_pairs() {

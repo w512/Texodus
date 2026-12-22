@@ -179,11 +179,9 @@ pub fn format(s: &str, r: Range<usize>, command: Format) -> Option<Edit> {
             _ => false,
         }
     };
-    let removing = command == Format::Paragraph
-        || lines
-            .iter()
-            .filter(|l| !l.trim().is_empty())
-            .all(|l| applied(l));
+    let mut filled = lines.iter().filter(|l| !l.trim().is_empty()).peekable();
+    let removing =
+        command == Format::Paragraph || filled.peek().is_some() && filled.all(|l| applied(l));
     let mut number = 0;
     let output = lines
         .iter()
@@ -258,7 +256,23 @@ pub fn enter(s: &str, r: Range<usize>) -> Option<Edit> {
     let before = &s[start..r.start];
     let (indent, ctx, m) = marker(before);
     let content = &before[ctx + m.len()..];
-    if !m.is_empty() && content.trim().is_empty() {
+    let rest = s[r.start..].lines().next().unwrap_or("");
+    if content.trim().is_empty() && !rest.trim().is_empty() {
+        // The cursor is between the marker and its text. Open a line above, so that
+        // a heading keeps its level and a finished task stays finished.
+        let above = if m.starts_with('#') {
+            Some(before[..ctx].to_string())
+        } else if m.contains('[') {
+            Some(format!("{}{} [ ] ", &before[..ctx], &m[..1]))
+        } else {
+            None
+        };
+        if let Some(above) = above {
+            let text = format!("{above}\n{before}");
+            let pos = start + text.len();
+            return Some(edit(start..r.start, text, pos, pos));
+        }
+    } else if !m.is_empty() && content.trim().is_empty() {
         let text = before[..ctx].to_string();
         let pos = start + text.len();
         return Some(edit(start..r.start, text, pos, pos));
@@ -279,7 +293,7 @@ pub fn enter(s: &str, r: Range<usize>) -> Option<Edit> {
         } else {
             prefix.push_str(m)
         }
-    } else if ctx > indent && content.trim().is_empty() {
+    } else if ctx > indent && content.trim().is_empty() && rest.trim().is_empty() {
         let text = before[..indent].to_string();
         let pos = start + text.len();
         return Some(edit(start..r.start, text, pos, pos));

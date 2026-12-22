@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Layout {
@@ -125,20 +125,66 @@ impl Settings {
         }
     }
 
-    pub fn load(path: &Path) -> (Self, Option<String>) {
-        let result = fs::read(path).and_then(|bytes| {
-            let mut json: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-            // Before font sizes were linked, 100% meant 14 logical pixels.
-            if json.get("preview_size").is_none()
-                && let Some(zoom) = json.get("preview_zoom").and_then(|v| v.as_u64())
-            {
-                json["preview_size"] = ((zoom.clamp(75, 200) * 14 + 50) / 100).into();
+    /// Read what is usable. Each unrecognized value falls back to its own default,
+    /// and its name is returned.
+    fn parse(bytes: &[u8]) -> io::Result<(Self, Vec<String>)> {
+        let mut json: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(io::Error::other)?;
+        // Serde would also accept an array of fields.
+        if !json.is_object() {
+            return Err(io::Error::other("Expected a JSON object"));
+        }
+        // Before font sizes were linked, 100% meant 14 logical pixels.
+        if json.get("preview_size").is_none()
+            && let Some(zoom) = json.get("preview_zoom").and_then(|v| v.as_u64())
+        {
+            json["preview_size"] = ((zoom.clamp(75, 200) * 14 + 50) / 100).into();
+        }
+        if let Ok(settings) = Self::deserialize(&json) {
+            return Ok((settings, vec![]));
+        }
+        let mut settings = Self::default();
+        let mut known = serde_json::Map::new();
+        let mut rejected = vec![];
+        for (name, value) in json.as_object().into_iter().flatten() {
+            known.insert(name.clone(), value.clone());
+            match Self::deserialize(serde_json::Value::Object(known.clone())) {
+                Ok(s) => settings = s,
+                Err(_) => {
+                    known.remove(name);
+                    rejected.push(name.clone());
+                }
             }
-            serde_json::from_value::<Self>(json).map_err(io::Error::other)
-        });
-        match result {
-            Ok(mut s) => {
+        }
+        Ok((settings, rejected))
+    }
+
+    /// Copy a settings file that cannot be read in full before it is overwritten.
+    pub fn preserve_unreadable(path: &Path) -> io::Result<Option<PathBuf>> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if Self::parse(&bytes).is_ok_and(|(_, rejected)| rejected.is_empty()) {
+            return Ok(None);
+        }
+        let mut copy = tempfile::Builder::new()
+            .prefix("damaged-settings-")
+            .suffix(".json")
+            .tempfile_in(
+                path.parent()
+                    .ok_or_else(|| io::Error::other("Missing settings directory"))?,
+            )?;
+        copy.write_all(&bytes)?;
+        copy.as_file().sync_all()?;
+        let (_, copy) = copy.keep().map_err(|e| e.error)?;
+        Ok(Some(copy))
+    }
+
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        match fs::read(path).and_then(|bytes| Self::parse(&bytes)) {
+            Ok((mut s, rejected)) => {
                 s.sidebar_width = s.sidebar_width.clamp(Self::SIDEBAR_MIN, Self::SIDEBAR_MAX);
                 s.workspace_share = s.workspace_share.clamp(1, 999);
                 if !s.show_workspace && !s.show_outline {
@@ -150,7 +196,13 @@ impl Settings {
                 if s.document_width != 0 {
                     s.document_width = s.document_width.clamp(360, 1600);
                 }
-                (s, None)
+                let warning = (!rejected.is_empty()).then(|| {
+                    format!(
+                        "Using defaults for unrecognized settings: {}",
+                        rejected.join(", ")
+                    )
+                });
+                (s, warning)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => (Self::default(), None),
             Err(e) => (

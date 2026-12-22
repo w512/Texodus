@@ -48,6 +48,7 @@ impl Profile {
             let mut project_root = None;
             let mut project_watcher = None;
             let mut last_settings = None;
+            let mut settings_checked = false;
             let mut last_session = Session::load(&root.join("session.json"))
                 .ok()
                 .filter(|_| root.join("session.json").exists());
@@ -138,7 +139,21 @@ impl Profile {
                     // Cover the gap between the initial read and starting observation.
                     let _ = events_tx.try_send(Signal::Check);
                 }
-                if last_settings != Some(prefs) {
+                if !settings_checked {
+                    match Settings::preserve_unreadable(&root.join("settings.json")) {
+                        Ok(copy) => {
+                            settings_checked = true;
+                            if let Some(copy) = copy {
+                                report(format!(
+                                    "Unrecognized settings were reset. Original preserved in {}",
+                                    copy.display()
+                                ));
+                            }
+                        }
+                        Err(e) => report(format!("Cannot preserve previous settings · {e}")),
+                    }
+                }
+                if settings_checked && last_settings != Some(prefs) {
                     match prefs.store(&root.join("settings.json")) {
                         Ok(()) => last_settings = Some(prefs),
                         Err(e) => report(format!("Cannot save preferences: {e}")),
