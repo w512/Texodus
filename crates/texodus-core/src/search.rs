@@ -15,7 +15,7 @@ pub struct Found {
     pub matches: Vec<Match>,
     pub limited: bool,
 }
-fn expression(query: &str, o: Options) -> Result<regex::Regex, String> {
+pub(crate) fn expression(query: &str, o: Options) -> Result<regex::Regex, String> {
     let pattern = if o.regex {
         query.to_string()
     } else {

@@ -4,6 +4,7 @@ mod column;
 mod editing;
 mod editor;
 mod exporting;
+mod finding;
 mod formula;
 mod highlighting;
 mod images;
@@ -58,6 +59,7 @@ struct Desk {
     palette: Option<palette::Palette>,
     file_prompt: Option<project::FilePrompt>,
     writing: writing::Writing,
+    finder: Option<finding::Finder>,
     focus: FocusHandle,
     window_title: String,
     menu_state: Option<Settings>,
@@ -95,6 +97,7 @@ impl Desk {
             palette: None,
             file_prompt: None,
             writing: writing::Writing::default(),
+            finder: None,
             tabs: Tabs::new(Pane::new("", w, cx)),
             focus: cx.focus_handle(),
             window_title: String::new(),
@@ -262,6 +265,10 @@ impl Desk {
             }
             Find => {
                 self.find(w, cx);
+                return;
+            }
+            FindInProject => {
+                self.find_in_project(w, cx);
                 return;
             }
             Replace => {
@@ -545,11 +552,25 @@ impl Render for Desk {
                         return;
                     }
                     if d.palette.is_none() && !d.tabs.current().view.composing {
-                        let composing = d.writing.search.as_ref().is_some_and(|s| {
-                            s.input
-                                .update(cx, |s, cx| s.marked_text_range(w, cx).is_some())
-                        });
-                        if !composing && d.writing.search.is_some() {
+                        let finder = d
+                            .finder
+                            .as_ref()
+                            .map(|f| f.input.clone())
+                            .filter(|input| input.focus_handle(cx).is_focused(w));
+                        let composing = d
+                            .writing
+                            .search
+                            .as_ref()
+                            .map(|s| s.input.clone())
+                            .into_iter()
+                            .chain(finder.clone())
+                            .any(|input| {
+                                input.update(cx, |s, cx| s.marked_text_range(w, cx).is_some())
+                            });
+                        if !composing && finder.is_some() {
+                            cx.stop_propagation();
+                            d.close_finder(w, cx);
+                        } else if !composing && d.writing.search.is_some() {
                             cx.stop_propagation();
                             d.close_search(w, cx);
                         } else if d.effective_layout() == Layout::Preview
@@ -629,6 +650,7 @@ impl Render for Desk {
                 )
             })
             .child(body)
+            .children(self.finder_panel(w, cx))
             .child(self.resize_events(cx))
             .when(self.writing.focus.is_none(), |b| {
                 b.child(self.status_bar(cx))

@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Paste a screenshot or drop image files on the editor to save them beside the document and insert links. Set the folder name in Settings → Files.
+- Find text in all documents of a project with Command+Option+Shift+F. Results open at the match.
+- Find Next now scrolls to matches far below the visible text.
 
 ## 5.0.0
 

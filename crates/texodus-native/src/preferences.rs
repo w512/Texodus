@@ -536,6 +536,7 @@ impl Preferences {
             ("Editor / split / preview", "1 / 2 / 3"),
             ("Find", "F"),
             ("Find and replace", "⌥F"),
+            ("Find in project", "⌥⇧F"),
             ("Next / previous match", "G / ⇧G"),
             ("Bold / italic / inline code", "B / I / E"),
             ("Underline / strikethrough", "U / ⇧X"),

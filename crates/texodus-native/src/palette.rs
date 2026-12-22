@@ -46,6 +46,16 @@ fn score(label: &str, group: &str, query: &str) -> Option<u8> {
         .then_some(3)
 }
 
+/// The native theme has a neutral primary color, so it uses its own accent.
+pub(super) fn accent(native: bool, cx: &App) -> Hsla {
+    let t = cx.theme();
+    if native {
+        rgb(if t.is_dark() { 0x60adff } else { 0x0869cf }).into()
+    } else {
+        t.primary
+    }
+}
+
 impl Desk {
     fn palette_entries(&self, w: &Window, cx: &App) -> Vec<Entry> {
         use Op::*;
@@ -210,11 +220,7 @@ impl Palette {
 
     pub(super) fn render(&self, w: &Window, cx: &Context<Desk>) -> impl IntoElement + use<> {
         let t = cx.theme();
-        let accent = if self.native {
-            Hsla::from(rgb(if t.is_dark() { 0x60adff } else { 0x0869cf }))
-        } else {
-            t.primary
-        };
+        let accent = accent(self.native, cx);
         let active = accent.mix_oklab(t.background, 0.16);
         let hover = t.foreground.mix_oklab(t.background, 0.07);
         let muted = t.foreground.mix_oklab(t.background, 0.69);
@@ -399,13 +405,7 @@ impl Entry {
 impl Desk {
     pub(super) fn open_quick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.open_palette(w, cx);
-        let root = self.sidebar.root.clone().or_else(|| {
-            self.tabs
-                .current()
-                .disk
-                .as_ref()
-                .and_then(|d| d.path.parent().map(PathBuf::from))
-        });
+        let root = self.project_root();
         let entries = self
             .sidebar
             .recent

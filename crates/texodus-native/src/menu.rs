@@ -36,6 +36,7 @@ pub(super) enum Op {
     Close,
     Quit,
     Find,
+    FindInProject,
     Replace,
     Format(texodus_core::markdown::Format),
     FindNext,
@@ -93,6 +94,7 @@ pub(super) fn bind(cx: &mut App) {
         ("q", Quit),
         ("f", Find),
         ("alt-f", Replace),
+        ("alt-shift-f", FindInProject),
         ("g", FindNext),
         ("shift-g", FindPrevious),
         ("b", Bold),
@@ -195,6 +197,7 @@ pub(super) fn menus(prefs: Settings) -> [Menu; 5] {
             action("Find and Replace…", Replace),
             action("Find Next", FindNext),
             action("Find Previous", FindPrevious),
+            action("Find in Project…", FindInProject),
         ]),
         Menu::new("Format").items(format_items()),
         Menu::new("View").items([

@@ -7,6 +7,7 @@ pub mod markdown;
 mod metadata;
 pub mod outline;
 pub mod preview;
+pub mod project_search;
 pub mod search;
 pub mod session;
 pub mod settings;

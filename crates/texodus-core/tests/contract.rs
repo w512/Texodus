@@ -1253,6 +1253,102 @@ fn whole_word_regex_tries_every_alternative() {
     assert!(s::find("ab", "a)(b", o, "").is_err());
 }
 #[test]
+fn project_search_reads_open_edits_and_reports_places() {
+    use texodus_core::{project_search as ps, search::Options};
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::create_dir(root.join("target")).unwrap();
+    fs::write(root.join("a.md"), "\u{feff}Первая\r\n  кот и КОТ\r\n").unwrap();
+    fs::write(root.join("sub/b.txt"), "saved кот").unwrap();
+    fs::write(root.join("target/c.md"), "кот").unwrap();
+    fs::write(root.join("d.rs"), "кот").unwrap();
+    fs::write(root.join("bad.md"), [0xff, 0xfe, 0x00]).unwrap();
+    let edited = root.join("sub/b.txt");
+    let run = |query: &str, options| {
+        let mut files = vec![];
+        let summary = ps::search(
+            &root,
+            query,
+            options,
+            |path| (path == edited).then(|| "one\ntwo кот three".to_string()),
+            |file| {
+                files.extend(file);
+                true
+            },
+        );
+        (files, summary)
+    };
+    let (files, summary) = run("кот", Options::default());
+    let summary = summary.unwrap();
+    assert_eq!((summary.skipped, summary.limited), (1, false));
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path, root.join("a.md"));
+    let hits = &files[0].hits;
+    assert_eq!(hits.iter().map(|h| h.line).collect::<Vec<_>>(), [2, 2]);
+    assert_eq!(hits[1].excerpt, "кот и КОТ");
+    assert_eq!(&hits[1].excerpt[hits[1].mark.clone()], "КОТ");
+    // Offsets fit the normalized text of the editor.
+    let text = open(&root.join("a.md")).unwrap().text;
+    assert_eq!(&text[hits[1].range.clone()], "КОТ");
+    // Unsaved text of an open document replaces the file.
+    assert_eq!(files[1].hits[0].line, 2);
+    assert_eq!(files[1].hits[0].excerpt, "two кот three");
+    let regex = Options {
+        regex: true,
+        ..Options::default()
+    };
+    assert!(run("(", regex).1.is_err());
+    assert!(run("^", regex).0.is_empty());
+    assert!(run("", Options::default()).0.is_empty());
+    let (files, _) = run(r"one\ntwo", regex);
+    assert_eq!(files[0].hits[0].excerpt, "one");
+    // A match follows edits made after the search.
+    let hit = &files[0].hits[0];
+    assert_eq!(hit.locate("one\ntwo"), Some(0..7));
+    assert_eq!(hit.locate("new one\ntwo"), Some(4..11));
+    assert_eq!(hit.locate("gone"), None);
+}
+#[test]
+fn project_search_is_bounded_and_can_stop() {
+    use texodus_core::{project_search as ps, search::Options};
+    let dir = tempdir().unwrap();
+    let long = format!("{}needle{}", "я".repeat(5000), "z".repeat(5000));
+    fs::write(dir.path().join("1.md"), &long).unwrap();
+    fs::write(dir.path().join("2.md"), "needle ".repeat(ps::LIMIT)).unwrap();
+    fs::write(dir.path().join("3.md"), "needle").unwrap();
+    let mut files = vec![];
+    let options = Options::default();
+    let summary = ps::search(
+        dir.path(),
+        "needle",
+        options,
+        |_| None,
+        |f| {
+            files.extend(f);
+            true
+        },
+    );
+    assert!(summary.unwrap().limited);
+    assert_eq!(files.iter().map(|f| f.hits.len()).sum::<usize>(), ps::LIMIT);
+    let hit = &files[0].hits[0];
+    assert!(hit.excerpt.chars().count() < 300);
+    assert_eq!(&hit.excerpt[hit.mark.clone()], "needle");
+    let mut calls = 0;
+    ps::search(
+        dir.path(),
+        "needle",
+        options,
+        |_| None,
+        |_| {
+            calls += 1;
+            false
+        },
+    )
+    .unwrap();
+    assert_eq!(calls, 1);
+}
+#[test]
 fn search_starts_from_the_cursor() {
     use texodus_core::search::{self as s, Options};
     let found = s::find("a a a", "a", Options::default(), "")

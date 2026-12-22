@@ -952,6 +952,53 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
             d.open(Some(beta.clone()),w,cx)
         });
         until!(!other!(|d:&mut Desk,_:&mut Window,_:&mut Context<Desk>|d.busy));
+        // Search the project: unsaved edits, another file and Preview Only.
+        let deep=project_root.join("deep.md");
+        fs::write(&deep,format!("# Deep\n\n{}\nunique наход42 here\n\n{}","Paragraph.\n\n".repeat(120),"Tail.\n\n".repeat(60))).unwrap();
+        view!(|d,w,cx|{
+            d.tabs.current().view.input.update(cx,|s,cx|{s.set_selection(0..0,w,cx);s.replace_text_in_range(None,"наход42 ",w,cx)});
+        });
+        until!(view!(|d,_,_|d.tabs.current().dirty()));
+        key!("cmd-alt-shift-f");
+        view!(|d,w,cx|{
+            d.finder.as_ref().unwrap().input.update(cx,|s,cx|s.set_value("НАХОД42",w,cx));
+            d.search_project(w,cx);
+        });
+        until!(view!(|d,_,_|d.finder.as_ref().is_some_and(|f|!f.searching&&f.matches()==2)));
+        capture!("project-search.png");
+        key!("down");key!("enter");
+        until!(view!(|d,_,cx|!d.busy&&d.tabs.current().title()=="deep.md"&&d.tabs.current().view.input.read(cx).selected_value().as_str()=="наход42"));
+        until!(view!(|d,_,cx|{let s=d.tabs.current().view.input.read(cx);s.range_to_bounds(&s.selected_range()).is_some()}));
+        // The preview follows once it is ready.
+        until!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>20));
+        capture!("project-search-open.png");
+        view!(|d,w,cx|d.run(Op::Preview,w,cx));
+        view!(|d,w,cx|{d.tabs.current().view.scroll.scroll_to(ListOffset{item_ix:0,offset_in_item:px(0.)});let ix=d.finder.as_ref().unwrap().selected.unwrap();d.open_match(ix,w,cx)});
+        until!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>20));
+        assert!(view!(|d,_,_|d.effective_layout()==Layout::Preview));
+        view!(|d,w,cx|d.run(Op::Editor,w,cx));
+        key!("cmd-alt-shift-f");
+        key!("escape");
+        assert!(view!(|d,_,_|d.finder.is_none()));
+        // Find in the document also scrolls to a distant match.
+        view!(|d,w,cx|d.tabs.current().view.input.update(cx,|s,cx|{s.set_selection(0..0,w,cx);s.set_scroll_offset(point(px(0.),px(0.)),cx)}));
+        until!(!view!(|d,_,cx|{let s=d.tabs.current().view.input.read(cx);s.range_to_bounds(&(s.text().len()..s.text().len())).is_some()}));
+        key!("cmd-f");
+        view!(|d,w,cx|{
+            d.writing.search.as_ref().unwrap().input.update(cx,|s,cx|s.set_value("Tail",w,cx));
+            d.search_matches(w,cx);
+        });
+        until!(view!(|d,_,_|d.writing.search.as_ref().is_some_and(|s|!s.matches.is_empty())));
+        key!("enter");
+        until!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).selected_value().as_str()=="Tail"));
+        until!(view!(|d,_,cx|{let s=d.tabs.current().view.input.read(cx);s.range_to_bounds(&s.selected_range()).is_some()}));
+        key!("escape");
+        view!(|d,w,cx|d.close(false,w,cx));
+        until!(view!(|d,_,_|!d.busy&&d.tabs.current().title()!="deep.md"));
+        view!(|d,w,cx|d.activate(alpha_id,w,cx));
+        key!("cmd-z");
+        until!(view!(|d,_,_|!d.tabs.current().dirty()));
+        eprintln!("Project search / unsaved edits / open match / Preview Only / close OK");
         let notice=root.join("notice.md");
         fs::write(&notice,"one").unwrap();
         view!(|d,w,cx|d.open(Some(notice.clone()),w,cx));

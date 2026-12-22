@@ -1,6 +1,9 @@
 use super::*;
 use std::io;
-use texodus_core::files::{self, Outcome, WriteRequest};
+use texodus_core::{
+    files::{self, Outcome, WriteRequest},
+    project_search::Hit,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum After {
@@ -47,17 +50,27 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_file(path, None, window, cx)
+        self.open_file(path, None, None, window, cx)
     }
     pub(super) fn reopen(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(last) = self.tabs.recently_closed().cloned() {
-            self.open_file(Some(last.path.clone()), Some(last), w, cx);
+            self.open_file(Some(last.path.clone()), Some(last), None, w, cx);
         }
+    }
+    pub(super) fn open_at(
+        &mut self,
+        path: PathBuf,
+        hit: Hit,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_file(Some(path), None, Some(hit), w, cx)
     }
     fn open_file(
         &mut self,
         path: Option<PathBuf>,
         closed: Option<texodus_core::ClosedTab>,
+        hit: Option<Hit>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -95,7 +108,7 @@ impl Desk {
             };
             _ = this.update_in(cx, |desk, w, cx| match result {
                 Some(Ok((data, id))) => {
-                    if windows::route(&data.disk.path, Some(cx.entity_id()), cx) {
+                    if windows::route(&data.disk.path, Some(cx.entity_id()), hit.clone(), cx) {
                         desk.end(None, cx);
                         return;
                     }
@@ -110,6 +123,9 @@ impl Desk {
                     }
                     desk.activate(desk.tabs.active, w, cx);
                     desk.end(None, cx);
+                    if let Some(hit) = hit {
+                        desk.show_match(hit, w, cx);
+                    }
                 }
                 Some(Err(e)) => {
                     if let Some(closed) = closed {

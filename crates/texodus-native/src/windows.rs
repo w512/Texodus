@@ -37,6 +37,29 @@ pub(super) fn other_paths(directory: &std::path::Path, cx: &App) -> Vec<PathBuf>
         .flat_map(|r| r.paths.iter().map(|(_, p)| p.clone()))
         .collect()
 }
+/// Current text of the documents in other windows.
+pub(super) fn open_texts(
+    except: EntityId,
+    cx: &App,
+) -> Vec<(PathBuf, gpui_component::input::Rope)> {
+    cx.global::<Windows>()
+        .records
+        .iter()
+        .filter(|r| r.view.entity_id() != except)
+        .filter_map(|r| r.view.upgrade())
+        .flat_map(|view| {
+            view.read(cx)
+                .tabs
+                .docs
+                .iter()
+                .filter_map(|d| {
+                    let path = d.disk.as_ref()?.path.clone();
+                    Some((path, d.view.input.read(cx).text().clone()))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
 pub(super) fn init(root: PathBuf, smoke: bool, cx: &mut App) {
     let list = WindowList::load(&root.join("windows.json")).unwrap_or_default();
     cx.set_global(Windows {
@@ -236,7 +259,12 @@ pub(super) fn busy(d: &Desk, cx: &mut App) {
 pub(super) fn any_busy(cx: &App) -> bool {
     cx.global::<Windows>().mutating || cx.global::<Windows>().records.iter().any(|r| r.busy)
 }
-pub(super) fn route(path: &std::path::Path, except: Option<EntityId>, cx: &mut App) -> bool {
+pub(super) fn route(
+    path: &std::path::Path,
+    except: Option<EntityId>,
+    hit: Option<texodus_core::project_search::Hit>,
+    cx: &mut App,
+) -> bool {
     let Some((view, window, id)) = cx
         .global::<Windows>()
         .records
@@ -271,7 +299,10 @@ pub(super) fn route(path: &std::path::Path, except: Option<EntityId>, cx: &mut A
                 if id == 0 {
                     d.open(Some(path), w, cx)
                 } else {
-                    d.activate(id, w, cx)
+                    d.activate(id, w, cx);
+                    if let Some(hit) = hit {
+                        d.show_match(hit, w, cx);
+                    }
                 }
             });
         });
@@ -419,7 +450,7 @@ pub(super) fn external(paths: Vec<PathBuf>, cx: &mut App) {
     let pending = paths
         .into_iter()
         .map(|p| p.canonicalize().unwrap_or(p))
-        .filter(|p| !route(p, None, cx))
+        .filter(|p| !route(p, None, None, cx))
         .collect::<Vec<_>>();
     let state = cx.global::<Windows>();
     let record = state

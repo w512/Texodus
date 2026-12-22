@@ -489,6 +489,8 @@ impl Desk {
                 }
                 pane.rendered = prepare.then_some(stamp);
                 pane.page = Arc::new(page);
+                // The editor may have scrolled while this page was being prepared.
+                desk.sync(stamp.id, cx);
                 cx.notify();
             });
         }));

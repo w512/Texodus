@@ -203,11 +203,7 @@ impl Desk {
                     s.selected = Some(ix);
                     let range = s.matches[ix].range.clone();
                     let focus = s.replacement.focus_handle(cx);
-                    d.tabs
-                        .current()
-                        .view
-                        .input
-                        .update(cx, |state, cx| state.set_selection(range, w, cx));
+                    d.select_match(range, w, cx);
                     focus.focus(w, cx);
                 }
                 let pending = d.writing.search.as_mut().and_then(|s| s.pending.take());
@@ -271,15 +267,32 @@ impl Desk {
         } else {
             let range = s.matches[ix].range.clone();
             let field = s.input.focus_handle(cx);
-            self.tabs
-                .current()
-                .view
-                .input
-                .update(cx, |state, cx| state.set_selection(range, w, cx));
+            self.select_match(range, w, cx);
             field.focus(w, cx);
             self.sync(self.tabs.active, cx);
         }
         cx.notify();
+    }
+    /// Select text in the editor and show it. By itself the field follows a distant
+    /// selection by only one line.
+    pub(super) fn select_match(
+        &mut self,
+        range: std::ops::Range<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_component::RopeExt as _;
+        let input = self.tabs.current().view.input.clone();
+        input.update(cx, |s, cx| {
+            let hidden = s.range_to_bounds(&range).is_none();
+            let row = s.text().offset_to_position(range.start).line as usize;
+            s.set_selection(range, w, cx);
+            if hidden {
+                // Keep a few lines above for context.
+                let top = s.text().line_start_offset(row.saturating_sub(4));
+                s.reveal_byte_at_top(top, cx);
+            }
+        });
     }
     pub(super) fn replace_current(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &mut self.writing.search else {
@@ -401,7 +414,7 @@ impl Desk {
         }));
         cx.notify();
     }
-    fn search_flag(
+    pub(super) fn search_flag(
         &self,
         label: &'static str,
         selected: bool,
