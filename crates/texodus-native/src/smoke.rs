@@ -1080,6 +1080,19 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
             d.drop_files(std::slice::from_ref(&dropped),w,cx);
         });
         until!(view!(|d,_,cx|!d.busy&&d.tabs.current().view.input.read(cx).value().contains("![Рисунок 1](Рисунок%201.png)")));
+        // An image next to text keeps its size, and a wide one fits the pane.
+        let wide=image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(1600,400,image::Rgb([40,110,190])));
+        wide.save(root.join("wide.png")).unwrap();
+        let mixed="**Before**\n![](assets/image.png)\nAfter\n\nWords ![](wide.png) more words\n\nEnd";
+        view!(|d,w,cx|d.tabs.current().view.input.update(cx,|s,cx|{let len=s.value().len();s.replace_transaction(0..len,mixed,0..0,w,cx)}));
+        pause!(190);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)&&d.tabs.current().view.page.image_loaded("wide.png")));
+        until!(view!(|d,_,_|{
+            let scroll=&d.tabs.current().view.scroll;
+            let tall=|ix,from,to|scroll.bounds_for_item(ix).is_some_and(|b|b.size.height>px(from)&&b.size.height<px(to));
+            tall(0,150.,300.)&&tall(1,100.,400.)
+        }));
+        capture!("mixed-images.png");
         view!(|d,w,cx|d.save(false,w,cx));
         until!(view!(|d,_,_|!d.busy&&!d.tabs.current().dirty()));
         view!(|d,w,cx|d.close(false,w,cx));
@@ -1666,6 +1679,10 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y),start-px(320.));
         wheel!(540.,400.,320.);
         assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y),start);
+        // The previous document leaves its position. Blocks above it that were never shown have
+        // no height yet, so one long wheel event would stop at the first measured one.
+        view!(|d,_,cx|{d.tabs.current().view.scroll.scroll_to(ListOffset{item_ix:0,offset_in_item:px(0.)});cx.notify()});
+        pause!(200);
         let initial_top=view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix);
         wheel!(1150.,400.,-400.);
         assert!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix)>initial_top);

@@ -7,6 +7,7 @@
 - Find shows the first match while you type.
 - Find in Preview Only highlights every match instead of the whole paragraph and keeps the current one clear of the search bar.
 - Find Next now scrolls to matches far below the visible text.
+- The preview shows images next to text at their own size instead of shrinking them to the line height.
 
 ## 5.0.0
 

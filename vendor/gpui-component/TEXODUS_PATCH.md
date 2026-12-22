@@ -37,7 +37,7 @@ PreparedMarkdown assumes the caller has applied its content policy. The generic 
 ## Additions for Texodus 0.7.2
 
 - InlineImageMetricsHandler supplies optional width, height and baseline in ems for inline objects. A paragraph containing only a measured object uses the same flow as a mixed paragraph.
-- InlineFlow reserves space above and below the common baseline using shaped text metrics and the supplied baseline. Unmeasured images keep their normal intrinsic sizing.
+- InlineFlow reserves space above and below the common baseline using shaped text metrics and the supplied baseline. Unmeasured images keep their intrinsic size next to text and shrink only to the available width.
 - Explicit line breaks restart the GPUI line wrapper with UTF-8 positions preserved. Inline objects occupy one atomic unit during wrapping.
 
 ## Texodus 0.8.1

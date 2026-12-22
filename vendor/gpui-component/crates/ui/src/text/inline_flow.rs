@@ -205,6 +205,16 @@ impl Element for InlineFlow {
                 } else {
                     None
                 };
+                let image_sizes = image_sizes
+                    .iter()
+                    .zip(&baselines)
+                    .map(|(size, baseline)| match (size, wrap_width) {
+                        (Some(size), Some(width)) if baseline.is_none() => {
+                            Some(fit_width(*size, width))
+                        }
+                        _ => *size,
+                    })
+                    .collect::<Vec<_>>();
                 let layout = layout_flow(
                     &measure_items,
                     &image_sizes,
@@ -653,23 +663,20 @@ fn image_size(
                 .unwrap_or(height);
             size(width, height)
         }
-        (None, None) => inline_image_size_for_line(intrinsic_size, line_height),
+        (None, None) => intrinsic_size.unwrap_or_else(|| {
+            // Not loaded yet, or broken.
+            let side = (line_height * 0.75).max(px(1.));
+            size(side, side)
+        }),
     }
 }
 
-fn inline_image_size_for_line(
-    intrinsic_size: Option<Size<Pixels>>,
-    line_height: Pixels,
-) -> Size<Pixels> {
-    let height = line_height * 0.75;
-    let aspect_ratio = intrinsic_size
-        .and_then(|intrinsic_size| {
-            (intrinsic_size.width > Pixels::ZERO && intrinsic_size.height > Pixels::ZERO)
-                .then(|| intrinsic_size.width / intrinsic_size.height)
-        })
-        .unwrap_or(1.);
-
-    size((height * aspect_ratio).max(px(1.)), height.max(px(1.)))
+/// Shrink an image that is wider than the text, keeping its proportions.
+fn fit_width(image: Size<Pixels>, width: Pixels) -> Size<Pixels> {
+    if image.width <= width || width <= Pixels::ZERO {
+        return image;
+    }
+    size(width, (image.height * (width / image.width)).max(px(1.)))
 }
 
 fn runs_for_highlights(
@@ -731,19 +738,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inline_image_without_explicit_size_scales_intrinsic_ratio_to_line_height() {
-        let line_height = px(20.);
-        let intrinsic_size = size(px(160.), px(40.));
-
-        let measured = inline_image_size_for_line(Some(intrinsic_size), line_height);
-
-        assert_eq!(measured, size(px(60.), px(15.)));
+    fn inline_image_without_explicit_size_keeps_intrinsic_size() {
+        let intrinsic = size(px(160.), px(40.));
+        let measured = image_size(None, None, Some(intrinsic), px(20.), px(16.));
+        assert_eq!(measured, intrinsic);
     }
 
     #[test]
     fn inline_image_without_intrinsic_size_uses_compact_square_fallback() {
-        let measured = inline_image_size_for_line(None, px(20.));
-
+        let measured = image_size(None, None, None, px(20.), px(16.));
         assert_eq!(measured, size(px(15.), px(15.)));
+    }
+
+    #[test]
+    fn wide_inline_image_shrinks_to_the_text_width() {
+        let image = size(px(1600.), px(400.));
+        assert_eq!(fit_width(image, px(800.)), size(px(800.), px(200.)));
+        assert_eq!(fit_width(image, px(2000.)), image);
+        assert_eq!(fit_width(image, px(0.)), image);
     }
 }
