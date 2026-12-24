@@ -5,6 +5,7 @@ mod editing;
 mod editor;
 mod exporting;
 mod finding;
+mod following;
 mod formula;
 mod highlighting;
 mod images;
@@ -351,22 +352,46 @@ impl Desk {
             cx.notify()
         }
     }
+    /// Width of the preview column. The editor column is wider by the line numbers, so the
+    /// text itself has the same width in both.
     fn column_width(&self) -> Option<Pixels> {
         if let Some(width) = self.writing.resize.and_then(column::Drag::column_width) {
-            return Some(px(width as f32));
+            return self.split_width(Some(px(width as f32)));
         }
-        match self.prefs.document_width {
+        let width = match self.prefs.document_width {
             0 if self.writing.focus.is_some() => Some(px(720.)),
             0 => None,
             width => Some(px(width as f32)),
+        };
+        self.split_width(width)
+    }
+    fn split_width(&self, width: Option<Pixels>) -> Option<Pixels> {
+        if self.effective_layout() == Layout::Split {
+            self.writing.panes.common_width(width)
+        } else {
+            width
         }
+    }
+    /// Equal font sizes in Split: the preview keeps the line grid of the editor.
+    fn panes_match(&self) -> bool {
+        self.effective_layout() == Layout::Split
+            && self.prefs.sync
+            && self.prefs.size == self.prefs.preview_font_size()
+    }
+    /// Line height in whole physical pixels. The preview rounds it, the editor does not.
+    fn leading(&self, size: u8, w: &Window) -> Pixels {
+        w.pixel_snap(px(
+            f32::from(size) * f32::from(self.prefs.line_height) / 100.
+        ))
     }
 
     fn editor_panel(&self, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         let input = self.tabs.current().view.input.clone();
         let column = div()
             .size_full()
-            .when_some(self.column_width(), |column, width| column.max_w(width))
+            .when_some(self.column_width(), |column, width| {
+                column.max_w(width + self.writing.panes.editor_extra())
+            })
             .child(self.editor(w, cx));
         // Input consumes wheel events when it scrolls. Its surrounding margins
         // route unhandled events through the same handler, including sync.
@@ -425,6 +450,13 @@ impl Render for Desk {
         }
         let modal = self.file_prompt.is_some();
         self.writing.format_bounds = None;
+        let matched = self.panes_match();
+        let pane = &mut self.tabs.get_mut(self.tabs.active).unwrap().view;
+        if pane.matched != matched {
+            // Block spacing differs, also in blocks that are not visible now.
+            pane.matched = matched;
+            pane.scroll.remeasure();
+        }
         let doc = self.tabs.current();
         let t = cx.theme();
         let (bg, fg, active) = (t.background, t.foreground, t.muted);
@@ -450,7 +482,7 @@ impl Render for Desk {
         let layout = self.effective_layout();
         let content = match layout {
             Layout::Editor => self.column_panel(self.editor_panel(w, cx), false, cx),
-            Layout::Preview => self.column_panel(self.reader(cx), true, cx),
+            Layout::Preview => self.column_panel(self.reader(w, cx), true, cx),
             Layout::Split => h_resizable("split")
                 .on_resize(cx.listener(
                     |d, state: &Entity<gpui_component::resizable::ResizableState>, _, cx| {
@@ -473,7 +505,7 @@ impl Render for Desk {
                 .child(
                     resizable_panel()
                         .size_range(px(220.)..px(10000.))
-                        .child(self.column_panel(self.reader(cx), true, cx)),
+                        .child(self.column_panel(self.reader(w, cx), true, cx)),
                 )
                 .into_any_element(),
         };

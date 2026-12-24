@@ -913,7 +913,8 @@ impl TextElement {
                 None,
             );
 
-            empty_line_number.width + LINE_NUMBER_RIGHT_MARGIN
+            // A fractional gutter would leave a fractional wrap width.
+            empty_line_number.width.ceil() + LINE_NUMBER_RIGHT_MARGIN
         } else if state.mode.is_code_editor() && state.mode.is_multi_line() {
             LINE_NUMBER_RIGHT_MARGIN
         } else {

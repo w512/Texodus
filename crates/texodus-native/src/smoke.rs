@@ -1255,7 +1255,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         eprintln!("Sidebar drag / persistence / hide and show / cancellation / overlay / reset OK");
         let frame=view!(|d,_,_|d.writing.editor_bounds.unwrap());
         let left=f32::from(frame.left())+8.;
-        let target=left+(f32::from(frame.size.width)-704.)/2.;
+        let extra=view!(|d,_,_|d.writing.panes.editor_extra());
+        let target=left+(f32::from(frame.size.width-extra)-704.)/2.;
         edge_drag!(left,target,1);
         assert_eq!(view!(|d,_,_|d.column_width()),Some(px(704.)));
         assert_eq!(view!(|d,_,_|d.prefs.document_width),0);
@@ -1272,7 +1273,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         ack.recv().await.unwrap();
         assert_eq!(Settings::load(&dir.join("settings.json")).0.document_width,704);
         let column=view!(|d,_,_|d.writing.editor_bounds.unwrap());
-        assert_eq!(column.size.width,px(704.));
+        let extra=view!(|d,_,_|d.writing.panes.editor_extra());
+        assert_eq!(column.size.width,px(704.)+extra);
         assert_eq!(column.center().x,frame.center().x);
         let right=f32::from(column.right())+3.;
         edge_drag!(right,right-50.,1);
@@ -1282,6 +1284,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(view!(|d,_,_|d.column_width()),Some(px(704.)));
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         pause!(250);
+        // Without line numbers the preview column is narrower.
+        let right=right-f32::from(extra)/2.;
         edge_drag!(right,right+40.,1);
         release_edge!(right+40.);
         assert_eq!(view!(|d,_,_|d.prefs.document_width),784);
@@ -1300,7 +1304,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
                     w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent{position,pressed_button:None,modifiers:Default::default()}),cx);
                     w.dispatch_event(PlatformInput::ScrollWheel(ScrollWheelEvent{position,delta:ScrollDelta::Pixels(point(px(0.),px($delta))),touch_phase:TouchPhase::Moved,..Default::default()}),cx);
                 }));
-                pause!(450);
+                pause!(650);
             }};
         }
         // A soft wrap shares a byte offset with the previous visual line's end.
@@ -1612,7 +1616,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         let gfm_original=text!();
         let block_count=view!(|d,_,_|d.tabs.current().view.page.model.blocks.len());
         capture!("gfm-split.png");
-        click!(625.,143.);
+        let task=view!(|d,_,_|f32::from(d.tabs.current().view.scroll.bounds_for_item(1).unwrap().top()+column::TOP))+13.;
+        click!(649.,task);
         until!(text!().starts_with("# GFM 0.6\n\n- [x]"));
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         assert!(view!(|d,_,_|d.tabs.current().view.page.reused>=block_count-1));
@@ -1630,7 +1635,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_ne!(view!(|d,_,_|d.tabs.current().view.page.image_key("media/bands.png").unwrap().to_string()),image_key);
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         capture!("gfm-preview.png");
-        click!(34.,143.);
+        let task=view!(|d,_,_|f32::from(d.tabs.current().view.scroll.bounds_for_item(1).unwrap().top()+column::TOP))+13.;
+        click!(34.,task);
         until!(text!().starts_with("# GFM 0.6\n\n- [x]"));
         key!("cmd-z");
         until!(text!()==gfm_original);
@@ -1705,6 +1711,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         eprintln!("Both margins scroll the hovered pane only / same delta as text OK");
         wheel!(1170.,400.,-1400.);
         until!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y<px(-100.)));
+        until!(view!(|d,_,_|d.tabs.current().view.follow.is_none()));
         let reverse=view!(|d,_,cx|(d.tabs.current().view.input.read(cx).scroll_offset(),d.tabs.current().view.scroll.logical_scroll_top()));
         assert!(reverse.1.item_ix>0);
         assert!(view!(|d,_,_|d.tabs.current().view.preview_drives));
@@ -1717,6 +1724,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert!(!view!(|d,_,_|d.tabs.current().view.preview_drives));
         assert!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y<reverse.0.y));
         until!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>reverse.1.item_ix));
+        until!(view!(|d,_,_|d.tabs.current().view.follow.is_none()));
         let forward=view!(|d,_,cx|(d.tabs.current().view.input.read(cx).scroll_offset(),d.tabs.current().view.scroll.logical_scroll_top()));
         pause!(600);
         assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset()),forward.0);
@@ -1724,6 +1732,107 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(text!(),long);
         assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).selected_range()),selection);
         capture!("sync-from-editor.png");
+        // One source line covers the screen in both panes: positions inside it correspond too.
+        let tall=format!("# Tall\n\n{}\n\n{}\n\n{}",
+            "A long paragraph is a single source line. ".repeat(40),
+            "The second paragraph is just as long. ".repeat(160),
+            "Tail.\n\n".repeat(60));
+        let preview_font=view!(|d,w,cx|{
+            let previous=d.prefs;d.prefs.preview_font=previous.editor_font;d.changed(previous,w,cx);previous.preview_font
+        });
+        source!(&tall,2..2);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
+        wheel!(300.,400.,20000.);
+        macro_rules! preview_top {() => {view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top())};}
+        assert_eq!(preview_top!().item_ix,0);
+        let mut last=preview_top!();
+        let mut inside=0;
+        for _ in 0..12 {
+            wheel!(300.,400.,-100.);
+            let next=preview_top!();
+            assert!((next.item_ix,next.offset_in_item)>(last.item_ix,last.offset_in_item),"{last:?} {next:?}");
+            if next.item_ix==last.item_ix {
+                let step=next.offset_in_item-last.offset_in_item;
+                assert!(step>px(20.)&&step<px(300.),"{last:?} {next:?}");
+                inside+=1;
+            }
+            last=next;
+        }
+        assert!(inside>8,"{inside}");
+        // Upwards the block above the preview top has to open at its end, not at its start.
+        let mut entered=false;
+        for _ in 0..12 {
+            wheel!(300.,400.,100.);
+            let next=preview_top!();
+            assert!((next.item_ix,next.offset_in_item)<(last.item_ix,last.offset_in_item),"{last:?} {next:?}");
+            if next.item_ix+1==last.item_ix&&next.item_ix==1 {
+                assert!(next.offset_in_item>px(300.),"{next:?}");
+                entered=true;
+            }
+            last=next;
+        }
+        assert!(entered);
+        // Equal font sizes: a paragraph with its blank line has the same height in both panes.
+        view!(|d,_,cx|{
+            use gpui_component::RopeExt as _;
+            assert!(d.prefs.sync&&d.prefs.size==d.prefs.preview_font_size());
+            let pane=&d.tabs.current().view;
+            let state=pane.input.read(cx);
+            let line=state.line_height().unwrap();
+            let top=pane.scroll.logical_scroll_top().item_ix;
+            for ix in top..3 {
+                let row=|ix:usize|state.line_to_visual_row(state.text().offset_to_position(pane.page.model.blocks[ix].bytes.start).line as usize);
+                let source=line*(row(ix+1)-row(ix)) as f32;
+                let shown=pane.scroll.bounds_for_item(ix).unwrap().size.height;
+                assert!((source-shown).abs()<=px(1.),"{ix}: {source:?} {shown:?}");
+            }
+        });
+        view!(|d,_,cx|{
+            // Whole pixels, so equal text also wraps equally.
+            let panes=d.writing.panes;
+            let input=d.tabs.current().view.input.read(cx);
+            let column=d.column_width().unwrap();
+            assert_eq!(d.writing.editor_bounds.unwrap().size.width,column+panes.editor_extra());
+            let inset=f32::from(input.text_inset().unwrap());
+            assert_eq!(inset,inset.round());
+        });
+        capture!("split-aligned.png");
+        // One gesture moves both panes by the same distance.
+        let (before_y,before)=(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y),preview_top!());
+        wheel!(300.,400.,-40.);
+        let (after_y,after)=(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y),preview_top!());
+        assert_eq!(before.item_ix,after.item_ix);
+        assert_eq!(before_y-after_y,px(40.));
+        assert!((after.offset_in_item-before.offset_in_item-px(40.)).abs()<=px(1.),"{before:?} {after:?}");
+        // The other direction, with a small step inside the paragraph.
+        wheel!(900.,400.,-300.);
+        macro_rules! editor_y {() => {view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset().y)};}
+        let y=editor_y!();
+        wheel!(900.,400.,-60.);
+        let step=y-editor_y!();
+        assert!(step>px(10.)&&step<px(180.),"{step:?}");
+        // A distant jump arrives in several frames and only moves forward.
+        wheel!(300.,400.,20000.);
+        view!(|_,w,cx|w.defer(cx,|w,cx|{
+            w.dispatch_event(PlatformInput::ScrollWheel(ScrollWheelEvent{position:point(px(300.),px(400.)),delta:ScrollDelta::Pixels(point(px(0.),px(-600.))),touch_phase:TouchPhase::Moved,..Default::default()}),cx);
+        }));
+        let mut seen=vec![preview_top!()];
+        for _ in 0..90 {
+            cx.background_executor().timer(Duration::from_millis(8)).await;
+            let next=preview_top!();
+            let previous=seen.last().unwrap();
+            assert!((next.item_ix,next.offset_in_item)>=(previous.item_ix,previous.offset_in_item),"{seen:?} {next:?}");
+            if (next.item_ix,next.offset_in_item)!=(previous.item_ix,previous.offset_in_item) {seen.push(next);}
+        }
+        // A covered window gets no animation frames, only the first and the last step.
+        assert!(seen.len()>1,"{seen:?}");
+        assert!(view!(|d,_,_|d.tabs.current().view.follow.is_none()));
+        eprintln!("Synchronized scrolling is continuous inside long paragraphs, in both directions and between frames OK ({} positions of one jump)",seen.len());
+        view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_font=preview_font;d.changed(previous,w,cx)});
+        source!(&long,selection.clone());
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
+        pause!(450);
+        let forward=view!(|d,_,cx|(d.tabs.current().view.input.read(cx).scroll_offset(),d.tabs.current().view.scroll.logical_scroll_top()));
         view!(|d,w,cx|d.run(Op::Sync,w,cx));
         wheel!(900.,400.,-500.);
         assert_eq!(view!(|d,_,cx|d.tabs.current().view.input.read(cx).scroll_offset()),forward.0);

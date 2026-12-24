@@ -23,7 +23,7 @@ The source changes are recorded in texodus.patch relative to the upstream revisi
 - TextView::on_task_toggle supplies the local ListItem byte position and checked value. Native code validates the document revision and edits exactly one source marker.
 - ImageHandler resolves Markdown images to application-validated image bytes in both inline-flow measurement and image rendering. Texodus substitutes private resource keys and never delegates network or arbitrary filesystem loading to TextView.
 - Ordered lists retain their starting number. Hard line breaks and mixed ordinary/task nested lists render correctly.
-- InputState::reveal_byte_at_top scrolls to source without changing the caret or selection. InputState::scroll_top_row maps the actual offset through soft wraps without waiting for a later layout frame. InputEvent::Scroll identifies a real editor wheel gesture so programmatic synchronization does not feed back.
+- InputState::reveal_byte_at_top scrolls to source without changing the caret or selection. InputEvent::Scroll identifies a real editor wheel gesture so programmatic synchronization does not feed back.
 - InputState::undo/redo are public for the document window's Preview Only history commands. Normal focused inputs retain the original action handling.
 
 PreparedMarkdown assumes the caller has applied its content policy. The generic component keeps its original Markdown/HTML APIs. The application-specific sanitizer and filesystem/image bounds live in texodus-core and texodus-native.
@@ -73,6 +73,7 @@ PreparedMarkdown assumes the caller has applied its content policy. The generic 
 
 - InputState::index_for_mouse_position is public, so files dropped on the editor are inserted at the pointer.
 - TextView::marks paints search results over rendered text without touching the selection, and reports the bounds of the current one.
+- InputState::visual_row_count, line_to_visual_row and visual_row_to_line map source lines through soft wraps and folds for synchronized scrolling. They replace InputState::scroll_top_row. InputState::text_inset reports the width taken by line numbers and margins, so both panes can wrap text at the same width. The line-number gutter is rounded up to a whole pixel for the same reason.
 
 ## Maintenance and verification
 

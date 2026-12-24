@@ -368,7 +368,7 @@ impl Desk {
             let field = s.input.focus_handle(cx);
             self.select_match(range, w, cx);
             field.focus(w, cx);
-            self.sync(self.tabs.active, cx);
+            self.sync(self.tabs.active, w, cx);
         }
         cx.notify();
     }

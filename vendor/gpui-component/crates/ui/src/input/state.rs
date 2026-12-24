@@ -2138,22 +2138,20 @@ impl InputState {
         self.scroll_handle.offset()
     }
 
-    /// Current source row at the viewport top, derived from the actual scroll offset.
-    /// Unlike visible_row_range this does not wait for a subsequent layout frame.
-    pub fn scroll_top_row(&self) -> Option<usize> {
-        let height = self.last_layout.as_ref()?.line_height;
-        if height <= gpui::px(0.) {
-            return None;
-        }
-        let mut visual = (-f32::from(self.scroll_offset().y) / f32::from(height)).max(0.);
-        for (row, _) in self.display_map.lines().iter().enumerate() {
-            let count = self.display_map.visible_wrap_row_count_for_buffer_line(row) as f32;
-            if visual < count {
-                return Some(row);
-            }
-            visual -= count;
-        }
-        Some(self.display_map.lines().len().saturating_sub(1))
+    /// Number of visual rows: wrapped lines count several times, folded ones do not count.
+    pub fn visual_row_count(&self) -> usize {
+        self.display_map.display_row_count()
+    }
+
+    /// First visual row of a source line. A folded line gives the nearest visible row.
+    pub fn line_to_visual_row(&self, line: usize) -> usize {
+        self.display_map.line_to_display_row(line)
+    }
+
+    /// Source line at a visual row.
+    pub fn visual_row_to_line(&self, row: usize) -> usize {
+        let last = self.visual_row_count().saturating_sub(1);
+        self.display_map.display_row_to_buffer_line(row.min(last))
     }
 
     /// Align a source byte with the viewport top without moving the caret or selection.
@@ -2177,6 +2175,14 @@ impl InputState {
     pub fn set_scroll_offset(&mut self, offset: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.deferred_scroll_offset = Some(offset);
         cx.notify();
+    }
+
+    /// Width of the field that wrapped text does not use: line numbers, fold icons and the
+    /// right margin. `None` before first layout.
+    pub fn text_inset(&self) -> Option<gpui::Pixels> {
+        self.last_layout
+            .as_ref()
+            .map(|l| l.line_number_width + super::element::RIGHT_MARGIN)
     }
 
     /// Laid-out line height; `None` before first layout.

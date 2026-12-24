@@ -97,6 +97,18 @@ impl Preview {
             .map(|(i, _)| i)
             .unwrap_or(0)
     }
+    /// Start of the block that follows the given one in the source.
+    pub fn next_start(&self, ix: usize) -> Option<usize> {
+        if self.ordered {
+            return self.blocks.get(ix + 1).map(|b| b.bytes.start);
+        }
+        let start = self.blocks.get(ix)?.bytes.start;
+        self.blocks
+            .iter()
+            .map(|b| b.bytes.start)
+            .filter(|next| *next > start)
+            .min()
+    }
     pub fn update(source: &str, previous: &Self) -> Self {
         build(source, Some(previous), true)
     }

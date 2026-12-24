@@ -187,6 +187,7 @@ impl Desk {
             let caret = input.read(cx).text().line_start_offset(row as usize);
             let pane = &mut self.tabs.get_mut(stamp.id).unwrap().view;
             pane.preview_drives = true;
+            pane.follow = None;
             pane.navigation_cursor = Some(caret);
             input.update(cx, |state, cx| {
                 state.set_cursor_position(gpui_component::input::Position::new(row, 0), w, cx);

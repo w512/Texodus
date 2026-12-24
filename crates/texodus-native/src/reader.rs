@@ -413,7 +413,7 @@ impl Desk {
                     )
                 })
                 .await;
-            _ = this.update(cx, |desk, cx| {
+            _ = this.update_in(cx, |desk, w, cx| {
                 if !desk.tabs.valid(stamp) || desk.tabs.active != stamp.id {
                     return;
                 }
@@ -490,7 +490,7 @@ impl Desk {
                 pane.rendered = prepare.then_some(stamp);
                 pane.page = Arc::new(page);
                 // The editor may have scrolled while this page was being prepared.
-                desk.sync(stamp.id, cx);
+                desk.sync(stamp.id, w, cx);
                 cx.notify();
             });
         }));
@@ -605,25 +605,25 @@ impl Desk {
             .when_some(self.search_bar(true, cx), |b, bar| b.child(bar))
             .into_any_element()
     }
-    pub(super) fn reader(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn reader(&self, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         let doc = self.tabs.current();
         let pane = &doc.view;
         let page = pane.page.clone();
         let stamp = doc.stamp;
         let mut body = v_flex().relative().size_full().bg(cx.theme().background);
         let width = self.column_width();
-        let column = move |item: AnyElement| {
+        let wrap = move |item: AnyElement| {
             div().w_full().flex().justify_center().child(
                 div()
                     .w_full()
                     .min_w_0()
                     .when_some(width, |b, width| b.max_w(width))
-                    .px(px(27.))
+                    .px(column::PREVIEW_SIDE)
                     .child(item),
             )
         };
         if page.model.limited {
-            body = body.child(column(
+            body = body.child(wrap(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
@@ -633,7 +633,7 @@ impl Desk {
         }
         if page.model.blocks.is_empty() {
             if !page.model.limited {
-                body = body.py(px(17.)).child(column(
+                body = body.py(column::TOP).child(wrap(
                     div()
                         .text_color(cx.theme().muted_foreground)
                         .child(if pane.rendered.is_none() {
@@ -665,7 +665,8 @@ impl Desk {
         let scroll = pane.scroll.clone();
         let font = themes::font(self.prefs.preview_font, cx);
         let size = px(f32::from(self.prefs.preview_font_size()));
-        let leading = relative(f32::from(self.prefs.line_height) / 100.);
+        let leading = self.leading(self.prefs.preview_font_size(), w);
+        let matched = self.panes_match();
         // The list borrows ListState mutably while constructing rows.
         // Measure the pane before its child list enters prepaint.
         let viewport = std::rc::Rc::new(std::cell::Cell::new(px(0.)));
@@ -687,7 +688,9 @@ impl Desk {
             if let Some(Ok(diagram)) = diagram {
                 let mut zoom = f32::from(size) / 14.;
                 let available = viewport.get();
-                let inner = f32::from(width.unwrap_or(available).min(available)) - 54.;
+                let inner = f32::from(
+                    width.unwrap_or(available).min(available) - column::PREVIEW_SIDE * 2.,
+                );
                 // Retain legibility for very wide equations and diagrams via horizontal scroll.
                 if inner > 0. && diagram.width > 0. {
                     zoom = zoom.min((inner / diagram.width).max(zoom * 0.7));
@@ -764,14 +767,20 @@ impl Desk {
                     windows::task(stamp, task.item, checked, w, cx)
                 }
             });
+            let (line, gap) = if matched {
+                matched_spacing(&block.ast, size, leading)
+            } else {
+                (leading / size, px(8.))
+            };
             let mut item = div()
                 .id(SharedString::from(format!("block-{}", block.id)))
                 .when(selected == Some(i), |b| b.bg(theme.muted).rounded_md())
                 .font_family(font.clone())
                 .text_size(size)
-                .line_height(leading)
+                // Headings scale it with their own font size.
+                .line_height(relative(line))
                 .w_full()
-                .pb_2()
+                .pb(gap)
                 .overflow_x_scroll()
                 .child(text);
             if let Some(Err(error)) = diagram {
@@ -826,15 +835,38 @@ impl Desk {
         // individual rows are constrained to the configured reading width.
         let body = body.child(
             list(pane.scroll.clone(), move |i, _, cx| {
-                column(render_block(i, cx)).into_any_element()
+                wrap(render_block(i, cx)).into_any_element()
             })
-            .py(px(17.))
+            .pt(column::TOP)
+            .pb(px(17.))
             .flex_1()
             .min_h_0()
             .w_full(),
         );
         self.preview_panel(body, cx)
     }
+}
+
+/// Line height of a block, relative to its font, and the space under it that stands for the
+/// blank line of the source. A heading is larger than its source line, so it gets tighter lines
+/// and less space: together they take the same two rows.
+fn matched_spacing(ast: &Node, size: Pixels, leading: Pixels) -> (f32, Pixels) {
+    const HEADING_LINE: f32 = 1.25;
+    if let Node::Root(root) = ast
+        && let [Node::Heading(heading)] = root.children.as_slice()
+    {
+        // Sizes and the bottom padding of headings in TextView.
+        let scale = match heading.depth {
+            1 => 2.,
+            2 => 1.5,
+            3 => 1.25,
+            4 => 1.125,
+            _ => 1.,
+        };
+        let height = size * scale * HEADING_LINE + px(4.8);
+        return (HEADING_LINE, (leading * 2. - height).max(px(0.)));
+    }
+    (leading / size, leading)
 }
 
 /// Scroll so that the search bar and the pane edges do not cover a match.

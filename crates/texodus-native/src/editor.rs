@@ -2,7 +2,7 @@ use super::*;
 use gpui_component::{
     ElementExt as _,
     highlighter::Language,
-    input::{Input, InputEvent, RopeExt},
+    input::{Input, InputEvent},
 };
 use std::rc::Rc;
 use texodus_core::session::Position as Saved;
@@ -17,7 +17,9 @@ pub(super) struct Pane {
     pub page: std::sync::Arc<reader::Page>,
     pub rendered: Option<Stamp>,
     pub index: Option<(Stamp, texodus_core::outline::Index)>,
-    top: Option<(usize, i32)>,
+    pub(super) matched: bool,
+    pub(super) placed: Option<(usize, f32)>,
+    pub(super) follow: Option<following::Follow>,
     pub(super) preview_drives: bool,
     pub(super) keep_preview_change: bool,
     pub(super) navigation_cursor: Option<usize>,
@@ -54,7 +56,7 @@ impl Pane {
                     doc.view.navigation_cursor = None;
                 }
                 let id = desk.tabs.active;
-                desk.sync(id, cx);
+                desk.sync(id, w, cx);
             }
             if matches!(event, InputEvent::Change)
                 && let Some(doc) = desk.tabs.docs.iter_mut().find(|d| &d.view.input == input)
@@ -140,7 +142,7 @@ impl Pane {
                 && desk.prefs.layout == Layout::Split
                 && !doc.view.page.model.blocks.is_empty()
             {
-                desk.sync(active, cx);
+                desk.sync(active, w, cx);
             }
             if moved {
                 desk.checkpoint_soon(cx);
@@ -168,7 +170,9 @@ impl Pane {
             page: std::sync::Arc::default(),
             rendered: None,
             index: None,
-            top: None,
+            matched: false,
+            placed: None,
+            follow: None,
             preview_drives: false,
             keep_preview_change: false,
             navigation_cursor: None,
@@ -208,84 +212,6 @@ impl Pane {
     }
 }
 impl Desk {
-    pub(super) fn sync(&mut self, id: Id, cx: &mut Context<Self>) {
-        if self.tabs.active != id || !self.prefs.sync || self.effective_layout() != Layout::Split {
-            return;
-        }
-        let doc = self.tabs.get_mut(id).unwrap();
-        let pane = &mut doc.view;
-        if pane.preview_drives
-            || pane.rendered != Some(doc.stamp)
-            || pane.page.model.blocks.is_empty()
-        {
-            return;
-        }
-        let state = pane.input.read(cx);
-        let Some(row) = state.scroll_top_row() else {
-            return;
-        };
-        let key = (row, f32::from(state.scroll_offset().y).round() as i32);
-        if pane.top == Some(key) {
-            return;
-        }
-        pane.top = Some(key);
-        let byte = state.text().line_start_offset(row);
-        let ix = pane.page.model.anchor(byte);
-        let block = &pane.page.model.blocks[ix];
-        let first = state.text().offset_to_position(block.bytes.start).line as usize;
-        let last = state.text().offset_to_position(block.bytes.end).line as usize;
-        let fraction =
-            (row.saturating_sub(first) as f32 / (last - first).max(1) as f32).clamp(0., 0.99);
-        let height = pane
-            .scroll
-            .bounds_for_item(ix)
-            .map(|b| b.size.height)
-            .unwrap_or(px(0.));
-        pane.scroll.scroll_to(ListOffset {
-            item_ix: ix,
-            offset_in_item: height * fraction,
-        });
-        cx.notify();
-    }
-    pub(super) fn preview_scrolled(
-        &mut self,
-        owner: &Entity<InputState>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.checkpoint_soon(cx);
-        if !self.prefs.sync || self.effective_layout() != Layout::Split {
-            return;
-        }
-        let doc = self.tabs.current();
-        if &doc.view.input != owner || doc.view.rendered != Some(doc.stamp) {
-            return;
-        }
-        let pane = &doc.view;
-        let top = pane.scroll.logical_scroll_top();
-        let Some(block) = pane.page.model.blocks.get(top.item_ix) else {
-            return;
-        };
-        let height = pane
-            .scroll
-            .bounds_for_item(top.item_ix)
-            .map(|b| f32::from(b.size.height))
-            .unwrap_or(1.)
-            .max(1.);
-        let fraction = (f32::from(top.offset_in_item) / height).clamp(0., 0.99);
-        let state = owner.read(cx);
-        let first = state.text().offset_to_position(block.bytes.start).line as usize;
-        let last = state.text().offset_to_position(block.bytes.end).line as usize;
-        let row = first + ((last - first) as f32 * fraction) as usize;
-        let byte = state.text().line_start_offset(row);
-        self.tabs
-            .get_mut(self.tabs.active)
-            .unwrap()
-            .view
-            .preview_drives = true;
-        owner.update(cx, |state, cx| state.reveal_byte_at_top(byte, cx));
-        cx.notify();
-    }
     pub(super) fn format(&mut self, marker: &str, w: &mut Window, cx: &mut Context<Self>) {
         let format = match marker {
             "**" => texodus_core::markdown::Format::Bold,
@@ -307,7 +233,7 @@ impl Desk {
             .size_full()
             .overflow_hidden()
             .bg(cx.theme().background)
-            .pt(px(12.))
+            .pt(column::TOP)
             .child(
                 Input::new(&doc.view.input)
                     .context_menu(|m, _, _| {
@@ -330,12 +256,12 @@ impl Desk {
                     })
                     .size_full()
                     .p_0()
-                    .pr(px(20.))
+                    .pr(column::EDITOR_RIGHT)
                     .border_0()
                     .focus_bordered(false)
                     .font_family(themes::font(self.prefs.editor_font, cx))
                     .text_size(px(f32::from(self.prefs.size)))
-                    .line_height(relative(f32::from(self.prefs.line_height) / 100.)),
+                    .line_height(self.leading(self.prefs.size, w)),
             )
             .capture_action(
                 cx.listener(|d, action: &gpui_component::input::Enter, w, cx| {

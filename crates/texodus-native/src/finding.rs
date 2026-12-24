@@ -285,7 +285,7 @@ impl Desk {
                     d.navigate_byte(d.tabs.current().stamp, range.start, w, cx);
                 } else {
                     d.select_match(range, w, cx);
-                    d.sync(id, cx);
+                    d.sync(id, w, cx);
                 }
                 cx.notify();
             });

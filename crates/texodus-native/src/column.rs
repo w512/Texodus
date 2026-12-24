@@ -1,5 +1,39 @@
 use super::*;
 
+/// Space around the text. The first lines of both panes are level.
+pub(super) const TOP: Pixels = px(12.);
+pub(super) const EDITOR_RIGHT: Pixels = px(20.);
+pub(super) const PREVIEW_SIDE: Pixels = px(27.);
+
+/// Sizes of the previous frame that limit the text width in Split.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Panes {
+    editor: Pixels,
+    preview: Pixels,
+    /// Line numbers and the margins of the editor column.
+    inset: Pixels,
+}
+impl Panes {
+    /// How much the editor column is wider than a preview column with the same text width.
+    pub(super) fn editor_extra(&self) -> Pixels {
+        if self.inset == px(0.) {
+            return px(0.);
+        }
+        self.inset - PREVIEW_SIDE * 2.
+    }
+    /// The widest preview column that both panes can hold.
+    pub(super) fn common_width(&self, width: Option<Pixels>) -> Option<Pixels> {
+        if self.editor == px(0.) || self.preview == px(0.) {
+            return width;
+        }
+        let limit = (self.editor - self.editor_extra())
+            .min(self.preview)
+            .floor()
+            .max(px(80.));
+        Some(width.map_or(limit, |width| width.min(limit)))
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Edge {
     Column { preview: bool, right: bool },
@@ -137,9 +171,16 @@ impl Desk {
             .filter(|d| matches!(d.edge, Edge::Column { preview: p, .. } if p == preview));
         let owner = cx.entity();
         let accent = cx.theme().drag_border;
+        let input = self.tabs.current().view.input.downgrade();
+        let extra = if preview {
+            px(0.)
+        } else {
+            self.writing.panes.editor_extra()
+        };
         let edges = canvas(
             move |bounds, window, _| {
-                let available = bounds.size.width;
+                // The width without line numbers. The margins stay the same.
+                let available = (bounds.size.width - extra).max(px(1.));
                 let initial = width.unwrap_or(available).min(available);
                 let margin = (available - initial) * 0.5;
                 [false, true].map(|right| {
@@ -183,7 +224,35 @@ impl Desk {
                     )
                 })
             },
-            move |bounds, edges, window, _| {
+            move |bounds, edges, window, cx| {
+                // The content is painted already, so its layout is of this frame.
+                let inset = input
+                    .upgrade()
+                    .and_then(|input| input.read(cx).text_inset())
+                    .map(|inset| inset + EDITOR_RIGHT);
+                let owner = owner.clone();
+                let mut panes = owner.read(cx).writing.panes;
+                if preview {
+                    panes.preview = bounds.size.width;
+                } else {
+                    panes.editor = bounds.size.width;
+                    panes.inset = inset.unwrap_or(panes.inset);
+                }
+                if panes != owner.read(cx).writing.panes {
+                    let owner = owner.clone();
+                    window.defer(cx, move |_, cx| {
+                        owner.update(cx, |desk, cx| {
+                            let current = &mut desk.writing.panes;
+                            if preview {
+                                current.preview = panes.preview;
+                            } else {
+                                current.editor = panes.editor;
+                                current.inset = panes.inset;
+                            }
+                            cx.notify();
+                        });
+                    });
+                }
                 for (hit, guide, mut drag) in edges {
                     let hovered = hit.is_hovered(window);
                     window.set_cursor_style(CursorStyle::ResizeLeftRight, &hit);
@@ -405,7 +474,31 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drag, Edge, px};
+    use super::{Drag, Edge, PREVIEW_SIDE, Panes, px};
+
+    #[test]
+    fn split_text_has_the_same_width_in_both_panes() {
+        let text = |panes: &Panes, width| {
+            let column = panes.common_width(width).unwrap();
+            let editor = column + panes.editor_extra();
+            assert!(editor <= panes.editor && column <= panes.preview);
+            assert_eq!(editor - panes.inset, column - PREVIEW_SIDE * 2.);
+            column - PREVIEW_SIDE * 2.
+        };
+        let panes = Panes {
+            editor: px(590.),
+            preview: px(590.),
+            inset: px(100.),
+        };
+        assert_eq!(text(&panes, None), px(490.));
+        assert_eq!(text(&panes, Some(px(454.))), px(400.));
+        let narrow = Panes {
+            preview: px(300.),
+            ..panes
+        };
+        assert_eq!(text(&narrow, Some(px(720.))), px(246.));
+        assert_eq!(Panes::default().common_width(None), None);
+    }
 
     #[test]
     fn divider_tracks_vertical_motion_and_leaves_both_headers_visible() {

@@ -7,6 +7,7 @@ pub(super) struct Writing {
     pub focus: Option<Vec<SavedPosition>>,
     pub search: Option<crate::searching::Search>,
     pub editor_bounds: Option<Bounds<Pixels>>,
+    pub panes: column::Panes,
     pub format_bounds: Option<Bounds<Pixels>>,
 }
 pub(super) struct SavedPosition {

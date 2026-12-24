@@ -78,17 +78,20 @@
              selected_range: Selection::default(),
              search_panel: None,
              searchable: false,
-@@ -996,6 +1006,54 @@
-         self
-     }
- 
+@@ -993,8 +1003,56 @@
+     /// - `Some(n)`: exactly `n` lines, clamped to half the viewport.
+     pub fn cursor_surrounding_lines(mut self, lines: Option<usize>) -> Self {
+         self.cursor_surrounding_lines = lines;
++        self
++    }
++
 +    /// Transform committed single-character text before insertion. IME composition is excluded.
 +    pub fn typing_transform(
 +        mut self,
 +        transform: impl Fn(&Rope, Range<usize>, &str) -> Option<TypingEdit> + 'static,
 +    ) -> Self {
 +        self.typing_transform = Some(Rc::new(transform));
-+        self
+         self
 +    }
 +    /// Set a byte selection without changing text or history.
 +    pub fn set_selection(
@@ -108,7 +111,7 @@
 +        self.update_preferred_column();
 +        self.focus(window, cx);
 +        cx.notify();
-+    }
+     }
 +    /// Apply one explicit edit as one isolated undo transaction.
 +    pub fn replace_transaction(
 +        &mut self,
@@ -129,10 +132,9 @@
 +        self.history.checkpoint();
 +        self.set_selection(selection, window, cx);
 +    }
-+
+ 
      /// Update [`Self::cursor_surrounding_lines`] after construction.
      pub fn set_cursor_surrounding_lines(
-         &mut self,
 @@ -1212,7 +1270,11 @@
      pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
          self.focus_handle.focus(window, cx);
@@ -183,28 +185,24 @@
          self.history.ignore = true;
          if let Some(changes) = self.history.redo() {
              for change in changes {
-@@ -2071,6 +2136,39 @@
-     /// Current scroll offset of the editor viewport.
-     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
+@@ -2073,6 +2138,37 @@
          self.scroll_handle.offset()
+     }
+ 
++    /// Number of visual rows: wrapped lines count several times, folded ones do not count.
++    pub fn visual_row_count(&self) -> usize {
++        self.display_map.display_row_count()
 +    }
 +
-+    /// Current source row at the viewport top, derived from the actual scroll offset.
-+    /// Unlike visible_row_range this does not wait for a subsequent layout frame.
-+    pub fn scroll_top_row(&self) -> Option<usize> {
-+        let height = self.last_layout.as_ref()?.line_height;
-+        if height <= gpui::px(0.) {
-+            return None;
-+        }
-+        let mut visual = (-f32::from(self.scroll_offset().y) / f32::from(height)).max(0.);
-+        for (row, _) in self.display_map.lines().iter().enumerate() {
-+            let count = self.display_map.visible_wrap_row_count_for_buffer_line(row) as f32;
-+            if visual < count {
-+                return Some(row);
-+            }
-+            visual -= count;
-+        }
-+        Some(self.display_map.lines().len().saturating_sub(1))
++    /// First visual row of a source line. A folded line gives the nearest visible row.
++    pub fn line_to_visual_row(&self, line: usize) -> usize {
++        self.display_map.line_to_display_row(line)
++    }
++
++    /// Source line at a visual row.
++    pub fn visual_row_to_line(&self, row: usize) -> usize {
++        let last = self.visual_row_count().saturating_sub(1);
++        self.display_map.display_row_to_buffer_line(row.min(last))
 +    }
 +
 +    /// Align a source byte with the viewport top without moving the caret or selection.
@@ -220,10 +218,27 @@
 +            gpui::point(self.scroll_offset().x, -layout.line_height * y),
 +            cx,
 +        );
++    }
++
+     /// Set scroll offset of the editor viewport.
+     ///
+     /// The offset will be clamped to the valid range, and applied after the next layout.
+@@ -2081,6 +2177,14 @@
+         cx.notify();
      }
  
-     /// Set scroll offset of the editor viewport.
-@@ -2095,7 +2193,8 @@
++    /// Width of the field that wrapped text does not use: line numbers, fold icons and the
++    /// right margin. `None` before first layout.
++    pub fn text_inset(&self) -> Option<gpui::Pixels> {
++        self.last_layout
++            .as_ref()
++            .map(|l| l.line_number_width + super::element::RIGHT_MARGIN)
++    }
++
+     /// Laid-out line height; `None` before first layout.
+     pub fn line_height(&self) -> Option<gpui::Pixels> {
+         self.last_layout.as_ref().map(|l| l.line_height)
+@@ -2095,7 +2199,8 @@
          self.selected_range.into()
      }
  
@@ -233,7 +248,7 @@
          // If the text is empty, always return 0
          if self.text.len() == 0 {
              return 0;
-@@ -2294,9 +2393,13 @@
+@@ -2294,9 +2399,13 @@
              && window.is_window_active()
      }
  
@@ -249,12 +264,10 @@
          });
          cx.emit(InputEvent::Focus);
      }
-@@ -2771,6 +2874,19 @@
-     ) {
-         if self.disabled {
+@@ -2773,6 +2882,19 @@
              return;
-+        }
-+
+         }
+ 
 +        if range_utf16.is_none()
 +            && self.ime_marked_range.is_none()
 +            && self.emit_events
@@ -266,9 +279,11 @@
 +                    return;
 +                }
 +            }
-         }
- 
++        }
++
          if self.blink_cursor.read(cx).visible() {
+             self.pause_blink_cursor(cx);
+         }
 --- a/crates/ui/src/input/blink_cursor.rs
 +++ b/crates/ui/src/input/blink_cursor.rs
 @@ -1,95 +1,132 @@
@@ -1660,7 +1675,17 @@
      Bounds, Context, Edges, Empty, EntityId, IntoElement, ParentElement as _, Pixels, Render,
 --- a/crates/ui/src/input/element.rs
 +++ b/crates/ui/src/input/element.rs
-@@ -1300,9 +1300,23 @@
+@@ -913,7 +913,8 @@
+                 None,
+             );
+ 
+-            empty_line_number.width + LINE_NUMBER_RIGHT_MARGIN
++            // A fractional gutter would leave a fractional wrap width.
++            empty_line_number.width.ceil() + LINE_NUMBER_RIGHT_MARGIN
+         } else if state.mode.is_code_editor() && state.mode.is_multi_line() {
+             LINE_NUMBER_RIGHT_MARGIN
+         } else {
+@@ -1300,9 +1301,23 @@
                  };
  
                  let sub_line: SharedString = line_text[range.clone()].to_string().into();
@@ -1685,7 +1710,7 @@
  
                  wrapped_lines.push(shaped_line);
              }
-@@ -1556,9 +1570,21 @@
+@@ -1556,9 +1571,21 @@
          let font = style.font();
          let text_size = style.font_size.to_pixels(window.rem_size());
  
@@ -1708,7 +1733,7 @@
          });
  
          let state = self.state.read(cx);
-@@ -1579,7 +1605,6 @@
+@@ -1579,7 +1606,6 @@
          );
  
          let state = self.state.read(cx);
@@ -1716,7 +1741,7 @@
          let text = state.text.clone();
          let is_empty = text.len() == 0;
          let placeholder = self.placeholder.clone();
-@@ -1602,17 +1627,7 @@
+@@ -1602,17 +1628,7 @@
              (&text, fg)
          };
  
@@ -1734,7 +1759,7 @@
          let visible_line_byte_offsets: Vec<usize> = visible_buffer_lines
              .iter()
              .map(|&bl| state.text.line_start_offset(bl))
-@@ -1976,20 +1991,23 @@
+@@ -1976,20 +1992,23 @@
                      cx.notify();
                  });
              }
@@ -1945,3 +1970,18 @@
          }
          // Only a true hit anchor (inside == true) had `is_selecting` and
          // auto-scroll set in `start_text_selection`; a proxy-anchored view
+--- a/crates/ui/src/input/display_map/display_map.rs
++++ b/crates/ui/src/input/display_map/display_map.rs
+@@ -107,6 +107,12 @@
+         } else {
+             None // Completely folded
+         }
++    }
++
++    /// First display row of a buffer line, or the nearest visible one if the line is folded.
++    pub fn line_to_display_row(&self, line: usize) -> usize {
++        self.fold_map
++            .nearest_visible_display_row(self.wrap_map.buffer_line_to_first_wrap_row(line))
+     }
+ 
+     /// Check if a buffer line is completely hidden

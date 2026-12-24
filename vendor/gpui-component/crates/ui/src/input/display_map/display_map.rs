@@ -109,6 +109,12 @@ impl DisplayMap {
         }
     }
 
+    /// First display row of a buffer line, or the nearest visible one if the line is folded.
+    pub fn line_to_display_row(&self, line: usize) -> usize {
+        self.fold_map
+            .nearest_visible_display_row(self.wrap_map.buffer_line_to_first_wrap_row(line))
+    }
+
     /// Check if a buffer line is completely hidden
     #[inline]
     pub fn is_buffer_line_hidden(&self, line: usize) -> bool {
