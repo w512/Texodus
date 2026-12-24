@@ -4,7 +4,7 @@ GitHub Actions builds Windows and Linux packages. The local macOS release script
 
 ## Prepare a build
 
-1. Set the same version in both workspace packages and in `benches/core/Cargo.toml`. Increment `crates/texodus-native/build-number` for every distribution. Sparkle compares this integer.
+1. Set the same version in both workspace packages and in `benches/core/Cargo.toml`. Run `python3 scripts/build-number.py next`: it increments `crates/texodus-native/build-number` when the code differs from the previous build. Commit the new number before tagging. Sparkle compares this integer.
 2. Update the lockfiles, changelog, screenshots and release notes. Check that the release tag matches the intended version.
 3. Run the tests in [README.md](README.md) on an Apple Silicon Mac with the pinned Rust toolchain, Xcode and Metal installed. Finish the window tests before running the installer checks.
 
