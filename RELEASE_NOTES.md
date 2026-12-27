@@ -1,30 +1,27 @@
-# Texodus 5.1.0
+# Texodus 5.2.0
 
-Add images without leaving the editor, search a whole project and see matches as you type. This release also fixes problems with saving, quitting and opening files.
+See which source line you are reading. The preview now has line numbers, and both panes of the split view line up and scroll together smoothly.
 
 ## Highlights
 
-- **Paste or drop images.** Texodus saves them in an `assets` folder beside your document and inserts the links. Rename the folder in **Settings → Files**.
-- **Search a project.** Press ⌘⌥⇧F on macOS or Ctrl+Alt+Shift+F on Windows and Linux to find text in every document of the folder, including edits you have not saved yet.
-- **Find as you type.** The document scrolls to the first match while you type. The preview highlights every match.
-- **Arrange the sidebar.** Drag its edge to change the width, and show Workspace and Outline separately.
+- **Line numbers in the preview.** They match the lines of your file, including blank ones. Turn them off in **Settings → Text & Layout → Line Numbers in Preview**.
+- **Aligned split view.** Text has the same width in both panes. With the same font and font size, paragraphs, lists and code stay level with the editor.
+- **Smooth synchronized scrolling.** The other pane follows your scrolling without jumps, also inside long paragraphs.
 
 ## Important fixes
 
-- One unreadable open file no longer blocks saving other documents.
-- Quitting from the Dock or at logout asks about unsaved documents.
-- Opening a file while Texodus is running passes it to the open app.
-- Dollar signs in prices and shell variables stay text.
+- Code blocks, tables, quotes and headings inside list items appear in the preview.
+- Text after a nested list no longer gets a second bullet.
 
-See the [changelog](https://github.com/w512/texodus/blob/v5.1.0/CHANGELOG.md) for all changes.
+See the [changelog](https://github.com/w512/texodus/blob/v5.2.0/CHANGELOG.md) for all changes.
 
 ## Install or upgrade
 
 Save your drafts and quit the previous version.
 
-- **macOS** — In Texodus 5.0, use **Texodus → Check for Updates…**, or open `Texodus-5.1.0-arm64.dmg` and drag Texodus to Applications. The app and image are signed and notarized. Requires macOS 12 or later on Apple Silicon.
-- **Windows x64** — Run `Texodus-5.1.0-x64-setup.exe`. The installer is unsigned and installs for the current user.
-- **Linux x86-64** — Run `sudo apt install ./Texodus-5.1.0_amd64.deb` or make `Texodus-5.1.0-x86_64.AppImage` executable and launch it. Both packages were built on Ubuntu 24.04.
+- **macOS** — In Texodus 5.0 or later, use **Texodus → Check for Updates…**, or open `Texodus-5.2.0-arm64.dmg` and drag Texodus to Applications. The app and image are signed and notarized. Requires macOS 12 or later on Apple Silicon.
+- **Windows x64** — Run `Texodus-5.2.0-x64-setup.exe`. The installer is unsigned and installs for the current user.
+- **Linux x86-64** — Run `sudo apt install ./Texodus-5.2.0_amd64.deb` or make `Texodus-5.2.0-x86_64.AppImage` executable and launch it. Both packages were built on Ubuntu 24.04.
 
 `SHA256SUMS.txt` covers the Windows and Linux packages. The DMG has a separate checksum.
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.2.0
+
+### Preview
+
+- The preview shows the line numbers of the source, including blank lines. Each line takes a row of its own, so the space between blocks follows the source. Turn the numbers off with Line Numbers in Preview in Settings → Text & Layout to return to compact spacing.
+- Text has the same width in both panes of the split view, not counting line numbers. With the same font and font size, paragraphs, lists and code line up with the editor.
+
+### Synchronized scrolling
+
+- The other pane follows smoothly instead of jumping. Matching text moves together, and the pane catches up gradually after images, diagrams and distant jumps.
+- Positions inside long paragraphs correspond in both directions.
+
+### Fixes
+
+- Code blocks, tables, quotes and headings inside list items appear in the preview.
+- Text after a nested list no longer gets a second bullet.
+
 ## 5.1.0
 
 ### Images
