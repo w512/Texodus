@@ -24,7 +24,7 @@ On macOS, use **Texodus → Check for Updates…** to check manually. To check o
 
 - **Write and review.** Drag the column edges to adjust the line length. Switch between the editor, split view and preview without losing your place. Check off tasks directly in the preview.
 - **Set text sizes.** In **Settings → Text & Layout**, changing either font size updates both panes by default. Turn off **Sync Editor and Preview Font Size** to restore the separate preview size and adjust each pane independently.
-- **Match lines.** The preview numbers the lines of the source. In split view, text at the same font size and in the same font lines up with the editor. Turn the numbers off with **Line Numbers in Preview** in **Settings → Text & Layout**.
+- **Match lines.** In split view, text in the same font and size lines up with the editor. To number the source lines in the preview too, turn on **Line Numbers in Preview** in **Settings → Text & Layout**.
 - **Navigate a project.** Open a folder, filter files with Quick Open and jump between headings in the outline. Pin tabs or use separate windows for different projects.
 - **Arrange the sidebar.** Use **View → Show Workspace** and **View → Show Outline** to choose sections. Drag the horizontal divider to change their proportions or the right edge to change the sidebar width. Double-click either boundary to reset it. Press Esc to cancel a drag.
 - **Add images.** Paste a screenshot or drop image files on the editor. Texodus saves them in an `assets` folder beside the document and inserts the links. Change the folder name in **Settings → Files**.

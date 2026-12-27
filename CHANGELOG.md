@@ -4,7 +4,7 @@
 
 ### Preview
 
-- The preview shows the line numbers of the source, including blank lines. Each line takes a row of its own, so the space between blocks follows the source. Turn the numbers off with Line Numbers in Preview in Settings → Text & Layout to return to compact spacing.
+- The preview can show the line numbers of the source, including blank lines. Turn on Line Numbers in Preview in Settings → Text & Layout. Each line then takes a row of its own, so the space between blocks follows the source.
 - Text has the same width in both panes of the split view, not counting line numbers. With the same font and font size, paragraphs, lists and code line up with the editor.
 
 ### Synchronized scrolling

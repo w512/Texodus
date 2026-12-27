@@ -142,7 +142,7 @@ impl Default for Settings {
             document_width: 0,
             preview_size: 15,
             sync_font_size: true,
-            preview_lines: true,
+            preview_lines: false,
             smart_typing: true,
             sync: true,
             sidebar: false,

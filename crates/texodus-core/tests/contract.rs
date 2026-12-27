@@ -928,15 +928,15 @@ fn images_are_stored_beside_the_document_without_replacing_files() {
 }
 
 #[test]
-fn preview_line_numbers_are_shown_until_turned_off() {
+fn preview_line_numbers_are_hidden_until_turned_on() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("settings.json");
     fs::write(&path, r#"{"size":20}"#).unwrap();
     let (mut prefs, warning) = Settings::load(&path);
-    assert!(warning.is_none() && prefs.preview_lines);
-    prefs.preview_lines = false;
+    assert!(warning.is_none() && !prefs.preview_lines);
+    prefs.preview_lines = true;
     prefs.store(&path).unwrap();
-    assert!(!Settings::load(&path).0.preview_lines);
+    assert!(Settings::load(&path).0.preview_lines);
 }
 
 #[test]

@@ -1,12 +1,12 @@
 # Texodus 5.2.0
 
-See which source line you are reading. The preview now has line numbers, and both panes of the split view line up and scroll together smoothly.
+Both panes of the split view now line up and scroll together smoothly, and the preview can show the line numbers of your file.
 
 ## Highlights
 
-- **Line numbers in the preview.** They match the lines of your file, including blank ones. Turn them off in **Settings → Text & Layout → Line Numbers in Preview**.
 - **Aligned split view.** Text has the same width in both panes. With the same font and font size, paragraphs, lists and code stay level with the editor.
 - **Smooth synchronized scrolling.** The other pane follows your scrolling without jumps, also inside long paragraphs.
+- **Line numbers in the preview.** They match the lines of your file, including blank ones. Turn them on in **Settings → Text & Layout → Line Numbers in Preview**.
 
 ## Important fixes
 

@@ -1288,8 +1288,6 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(view!(|d,_,_|d.column_width()),Some(px(704.)));
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         pause!(250);
-        until!(view!(|d,_,_|d.writing.panes.gutter>px(0.)));
-        pause!(100);
         // The columns differ by the width of their line numbers.
         let right=right-f32::from(extra-view!(|d,_,_|d.writing.panes.gutter))/2.;
         edge_drag!(right,right+40.,1);
@@ -1847,6 +1845,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert!(view!(|d,_,_|d.tabs.current().view.follow.is_none()));
         eprintln!("Synchronized scrolling is continuous inside long paragraphs, in both directions and between frames OK ({} positions of one jump)",seen.len());
         let numbered="# Title\n\nFirst line\nsecond **bold\nthird** line\n\n- one\n- two\n  - nested\n- three\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n---\n\n> quote\n> again\n\n- item\n\nFormula $x^2$ here\nand after it\n";
+        view!(|d,w,cx|{let previous=d.prefs;assert!(!previous.preview_lines);d.prefs.preview_lines=true;d.changed(previous,w,cx)});
         source!(numbered,0..0);
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         wheel!(300.,400.,20000.);
@@ -1892,7 +1891,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         all_lines!(rows,26);
         eprintln!("Code, tables and quotes inside list items OK");
         eprintln!("Preview line numbers / same rows as the editor / setting off and on OK");
-        view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_font=preview_font;d.changed(previous,w,cx)});
+        view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_font=preview_font;d.prefs.preview_lines=false;d.changed(previous,w,cx)});
         source!(&long,selection.clone());
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         pause!(450);
