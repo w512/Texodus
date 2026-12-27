@@ -82,6 +82,9 @@ pub struct TextViewState {
     pub(super) marks: Option<std::rc::Rc<super::TextMarks>>,
     /// Marks painted so far in this frame.
     pub(super) marks_painted: std::cell::Cell<usize>,
+    pub(super) on_line: Option<std::rc::Rc<super::LineHandlerFn>>,
+    /// The last source line reported in this frame.
+    pub(super) line_painted: std::cell::Cell<usize>,
     prepared: Option<Arc<PreparedMarkdown>>,
 
     pub(super) is_selecting: bool,
@@ -172,6 +175,8 @@ impl TextViewState {
             task_handler: None,
             marks: None,
             marks_painted: Default::default(),
+            on_line: None,
+            line_painted: Default::default(),
             prepared: None,
             is_selecting: false,
             auto_scroll: AutoScroll::default(),
@@ -186,6 +191,16 @@ impl TextViewState {
         };
         this.increment_update(&text, false, cx);
         this
+    }
+
+    /// Report a source line unless it was reported already, as in the next cell of a table row.
+    pub(super) fn line_painted(&self, line: usize, bounds: Bounds<Pixels>) {
+        if let Some(handler) = &self.on_line
+            && line > self.line_painted.get()
+        {
+            self.line_painted.set(line);
+            handler(line, bounds);
+        }
     }
 
     pub(super) fn set_prepared(&mut self, prepared: Arc<PreparedMarkdown>, cx: &mut Context<Self>) {
@@ -491,6 +506,7 @@ impl Render for TextViewState {
 
         node_cx.code_block_actions = self.code_block_actions.clone();
         node_cx.task_handler = self.task_handler.clone();
+        node_cx.report_lines = self.on_line.is_some();
         node_cx.markdown_extensions = self.markdown_extensions.clone();
         node_cx.style = self.text_view_style.clone();
 

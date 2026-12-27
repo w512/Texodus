@@ -12,6 +12,8 @@ pub(super) struct Panes {
     preview: Pixels,
     /// Line numbers and the margins of the editor column.
     inset: Pixels,
+    /// Line numbers of the preview, without its usual margin.
+    pub(super) gutter: Pixels,
 }
 impl Panes {
     /// How much the editor column is wider than a preview column with the same text width.
@@ -27,7 +29,7 @@ impl Panes {
             return width;
         }
         let limit = (self.editor - self.editor_extra())
-            .min(self.preview)
+            .min(self.preview - self.gutter)
             .floor()
             .max(px(80.));
         Some(width.map_or(limit, |width| width.min(limit)))
@@ -173,7 +175,7 @@ impl Desk {
         let accent = cx.theme().drag_border;
         let input = self.tabs.current().view.input.downgrade();
         let extra = if preview {
-            px(0.)
+            self.writing.panes.gutter
         } else {
             self.writing.panes.editor_extra()
         };
@@ -489,6 +491,7 @@ mod tests {
             editor: px(590.),
             preview: px(590.),
             inset: px(100.),
+            gutter: px(0.),
         };
         assert_eq!(text(&panes, None), px(490.));
         assert_eq!(text(&panes, Some(px(454.))), px(400.));
@@ -497,6 +500,12 @@ mod tests {
             ..panes
         };
         assert_eq!(text(&narrow, Some(px(720.))), px(246.));
+        let numbered = Panes {
+            gutter: px(60.),
+            ..panes
+        };
+        let column = numbered.common_width(None).unwrap();
+        assert_eq!(column, px(530.));
         assert_eq!(Panes::default().common_width(None), None);
     }
 

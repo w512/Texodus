@@ -50,6 +50,7 @@ pub struct TextView {
     prepared: Option<Arc<super::PreparedMarkdown>>,
     task_handler: Option<Arc<super::TaskHandlerFn>>,
     marks: Option<std::rc::Rc<super::TextMarks>>,
+    on_line: Option<std::rc::Rc<super::LineHandlerFn>>,
 }
 
 /// A plugin that can configure a [`TextView`].
@@ -92,6 +93,7 @@ impl TextView {
             prepared: None,
             task_handler: None,
             marks: None,
+            on_line: None,
         }
     }
 
@@ -111,6 +113,7 @@ impl TextView {
             prepared: None,
             task_handler: None,
             marks: None,
+            on_line: None,
         }
     }
 
@@ -130,6 +133,7 @@ impl TextView {
             prepared: None,
             task_handler: None,
             marks: None,
+            on_line: None,
         }
     }
 
@@ -152,6 +156,12 @@ impl TextView {
     /// Mark parts of the rendered text without changing the content or selection.
     pub fn marks(mut self, marks: Option<super::TextMarks>) -> Self {
         self.marks = marks.map(std::rc::Rc::new);
+        self
+    }
+
+    /// Report where source lines are painted, for example to number them.
+    pub fn on_line(mut self, handler: Option<std::rc::Rc<super::LineHandlerFn>>) -> Self {
+        self.on_line = handler;
         self
     }
 
@@ -314,6 +324,7 @@ impl Element for TextView {
             state.code_block_actions = self.code_block_actions.clone();
             state.task_handler = self.task_handler.clone();
             state.marks = self.marks.clone();
+            state.on_line = self.on_line.clone();
             if let Some(prepared) = &self.prepared {
                 state.set_prepared(prepared.clone(), cx);
             }
@@ -406,6 +417,7 @@ impl Element for TextView {
                 ));
         }
         state.read(cx).marks_painted.set(0);
+        state.read(cx).line_painted.set(0);
         GlobalState::global_mut(cx)
             .text_view_state_stack
             .push(state.clone());

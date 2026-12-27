@@ -928,6 +928,33 @@ fn images_are_stored_beside_the_document_without_replacing_files() {
 }
 
 #[test]
+fn preview_line_numbers_are_shown_until_turned_off() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, r#"{"size":20}"#).unwrap();
+    let (mut prefs, warning) = Settings::load(&path);
+    assert!(warning.is_none() && prefs.preview_lines);
+    prefs.preview_lines = false;
+    prefs.store(&path).unwrap();
+    assert!(!Settings::load(&path).0.preview_lines);
+}
+
+#[test]
+fn reused_blocks_know_their_new_source_line() {
+    let source = "---\ntitle: x\n---\n\n# One\n\ntext\nmore\n\n   indented\n";
+    let lines = |p: &Preview| p.blocks.iter().map(|b| b.line).collect::<Vec<_>>();
+    let before = Preview::live(source, &Preview::default());
+    let shown = lines(&before);
+    assert!(shown.ends_with(&[4, 6, 9]), "{shown:?}");
+    for b in &before.blocks {
+        assert_eq!(source[..b.bytes.start].matches('\n').count(), b.line);
+    }
+    let after = Preview::live(&source.replace("# One", "new\n\n# One"), &before);
+    assert!(after.reused >= 3);
+    assert!(lines(&after).ends_with(&[4, 6, 8, 11]));
+}
+
+#[test]
 fn image_folder_setting_accepts_only_one_folder_name() {
     use texodus_core::settings::FolderName;
     assert_eq!(Settings::default().image_folder.as_str(), "assets");

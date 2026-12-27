@@ -17,7 +17,8 @@ pub(super) struct Pane {
     pub page: std::sync::Arc<reader::Page>,
     pub rendered: Option<Stamp>,
     pub index: Option<(Stamp, texodus_core::outline::Index)>,
-    pub(super) matched: bool,
+    /// What the preview was measured with: the line grid of the editor and the line numbers.
+    pub(super) measured: (bool, Pixels),
     pub(super) placed: Option<(usize, f32)>,
     pub(super) follow: Option<following::Follow>,
     pub(super) preview_drives: bool,
@@ -170,7 +171,7 @@ impl Pane {
             page: std::sync::Arc::default(),
             rendered: None,
             index: None,
-            matched: false,
+            measured: (false, px(0.)),
             placed: None,
             follow: None,
             preview_drives: false,

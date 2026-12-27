@@ -393,6 +393,8 @@ pub(crate) struct InlineNode {
     pub(crate) image: Option<ImageNode>,
     /// The text styles, each tuple contains the range of the text and the style.
     pub(crate) marks: Vec<(Range<usize>, TextMark)>,
+    /// The source line where the node starts.
+    pub(crate) line: Option<usize>,
 
     state: Arc<Mutex<InlineState>>,
 }
@@ -409,6 +411,7 @@ impl InlineNode {
             text: text.into(),
             image: None,
             marks: vec![],
+            line: None,
             state: Arc::new(Mutex::new(InlineState::default())),
         }
     }
@@ -610,6 +613,8 @@ pub struct CodeBlock {
     highlight_theme: Arc<HighlightTheme>,
     state: Arc<Mutex<InlineState>>,
     pub span: Option<Span>,
+    /// The source line of the first line of code.
+    line: Option<usize>,
 }
 
 impl PartialEq for CodeBlock {
@@ -649,7 +654,13 @@ impl CodeBlock {
             highlight_theme: Arc::new(highlight_theme.clone()),
             state,
             span: span.map(|s| s.into()),
+            line: None,
         }
+    }
+
+    pub(crate) fn line(mut self, line: Option<usize>) -> Self {
+        self.line = line;
+        self
     }
 
     pub(crate) fn styles(&self) -> Vec<(Range<usize>, HighlightStyle)> {
@@ -732,6 +743,10 @@ impl CodeBlock {
         cx: &mut App,
     ) -> AnyElement {
         let style = &node_cx.style;
+        let mut lines = vec![];
+        if node_cx.report_lines {
+            super::add_line_starts(&mut lines, "", &self.code(), self.line);
+        }
 
         div()
             .when(!options.is_last, |this| this.pb(style.paragraph_gap))
@@ -745,12 +760,9 @@ impl CodeBlock {
                     .text_size(cx.theme().mono_font_size)
                     .relative()
                     .refine_style(&style.code_block)
-                    .child(Inline::new(
-                        "code",
-                        self.state.clone(),
-                        vec![],
-                        self.styles(),
-                    ))
+                    .child(
+                        Inline::new("code", self.state.clone(), vec![], self.styles()).lines(lines),
+                    )
                     .when_some(node_cx.code_block_actions.clone(), |this, actions| {
                         this.child(
                             div()
@@ -779,6 +791,7 @@ pub(crate) struct NodeContext {
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
     pub(crate) markdown_extensions: Arc<MarkdownExtensions>,
     pub(crate) task_handler: Option<Arc<super::TaskHandlerFn>>,
+    pub(crate) report_lines: bool,
 }
 
 impl NodeContext {
@@ -820,11 +833,15 @@ impl Paragraph {
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = vec![];
         let mut links: Vec<(Range<usize>, LinkMark)> = vec![];
+        let mut lines = vec![];
         let mut offset = 0;
 
         let mut ix = 0;
         for inline_node in children {
             let text_len = inline_node.text.len();
+            if node_cx.report_lines && text_len > 0 {
+                super::add_line_starts(&mut lines, &text, &inline_node.text, inline_node.line);
+            }
             text.push_str(&inline_node.text);
 
             if let Some(image) = &inline_node.image {
@@ -839,6 +856,7 @@ impl Paragraph {
                             links.clone(),
                             highlights.clone(),
                         )
+                        .lines(std::mem::take(&mut lines))
                         .into_any_element(),
                     );
                 }
@@ -929,8 +947,11 @@ impl Paragraph {
             if let Ok(mut state) = self.state.lock() {
                 state.set_text(text.into());
             }
-            child_nodes
-                .push(Inline::new(ix, self.state.clone(), links, highlights).into_any_element());
+            child_nodes.push(
+                Inline::new(ix, self.state.clone(), links, highlights)
+                    .lines(lines)
+                    .into_any_element(),
+            );
         }
 
         div()
@@ -950,10 +971,14 @@ impl Paragraph {
         let mut text = String::new();
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = vec![];
         let mut links: Vec<(Range<usize>, LinkMark)> = vec![];
+        let mut lines = vec![];
         let mut offset = 0;
 
         for inline_node in &self.children {
             let text_len = inline_node.text.len();
+            if node_cx.report_lines && text_len > 0 {
+                super::add_line_starts(&mut lines, &text, &inline_node.text, inline_node.line);
+            }
             text.push_str(&inline_node.text);
 
             if let Some(image) = &inline_node.image {
@@ -966,6 +991,7 @@ impl Paragraph {
                         text: text.clone().into(),
                         links: links.clone(),
                         highlights: highlights.clone(),
+                        lines: std::mem::take(&mut lines),
                     });
                 }
 
@@ -975,6 +1001,7 @@ impl Paragraph {
                     title: image.title(),
                     width: image.width,
                     height: image.height,
+                    line: inline_node.line.filter(|_| node_cx.report_lines),
                 });
 
                 text.clear();
@@ -1045,6 +1072,7 @@ impl Paragraph {
                 text: text.into(),
                 links,
                 highlights,
+                lines,
             });
         }
 

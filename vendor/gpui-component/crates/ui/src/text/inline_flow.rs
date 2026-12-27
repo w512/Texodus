@@ -11,7 +11,7 @@ use gpui::{
     WhiteSpace, Window, img, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
-use crate::{WindowExt as _, tooltip::Tooltip};
+use crate::{WindowExt as _, global_state::GlobalState, tooltip::Tooltip};
 
 use super::{
     inline::{Inline, InlineState},
@@ -31,6 +31,7 @@ pub(super) enum InlineFlowItem {
         text: SharedString,
         links: Vec<(Range<usize>, LinkMark)>,
         highlights: Vec<(Range<usize>, HighlightStyle)>,
+        lines: super::LineStarts,
     },
     Image {
         url: SharedUri,
@@ -38,6 +39,7 @@ pub(super) enum InlineFlowItem {
         title: String,
         width: Option<DefiniteLength>,
         height: Option<DefiniteLength>,
+        line: Option<usize>,
     },
 }
 
@@ -146,7 +148,8 @@ impl IntoElement for InlineFlow {
 
 impl Element for InlineFlow {
     type RequestLayoutState = InlineFlowLayoutState;
-    type PrepaintState = Vec<AnyElement>;
+    /// Elements and the source lines of images.
+    type PrepaintState = Vec<(AnyElement, Option<(usize, Bounds<Pixels>)>)>;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -263,6 +266,14 @@ impl Element for InlineFlow {
                     highlights,
                     ..
                 } => {
+                    let lines = match &self.items[item_ix] {
+                        InlineFlowItem::Text { lines, .. } => lines
+                            .iter()
+                            .filter(|(at, _)| source_range.contains(at))
+                            .map(|(at, line)| (at - source_range.start, *line))
+                            .collect(),
+                        _ => vec![],
+                    };
                     let state = match &self.items[item_ix] {
                         InlineFlowItem::Text {
                             state,
@@ -275,8 +286,9 @@ impl Element for InlineFlow {
                         state.set_text(text);
                     }
 
-                    let mut element =
-                        Inline::new(elements.len(), state, links, highlights).into_any_element();
+                    let mut element = Inline::new(elements.len(), state, links, highlights)
+                        .lines(lines)
+                        .into_any_element();
                     element.prepaint_as_root(
                         bounds.origin + origin,
                         size(
@@ -286,7 +298,7 @@ impl Element for InlineFlow {
                         window,
                         cx,
                     );
-                    elements.push(element);
+                    elements.push((element, None));
                 }
                 PositionedFragment::Image {
                     item_ix,
@@ -294,7 +306,11 @@ impl Element for InlineFlow {
                     size: fragment_size,
                 } => {
                     let InlineFlowItem::Image {
-                        url, link, title, ..
+                        url,
+                        link,
+                        title,
+                        line,
+                        ..
                     } = &self.items[item_ix]
                     else {
                         continue;
@@ -316,7 +332,15 @@ impl Element for InlineFlow {
                         window,
                         cx,
                     );
-                    elements.push(element);
+                    // The first row of a tall image.
+                    let row = Bounds::new(
+                        bounds.origin + origin,
+                        size(
+                            fragment_size.width,
+                            fragment_size.height.min(window.line_height()),
+                        ),
+                    );
+                    elements.push((element, line.map(|line| (line, row))));
                 }
             }
         }
@@ -334,7 +358,11 @@ impl Element for InlineFlow {
         window: &mut Window,
         cx: &mut App,
     ) {
-        for element in prepaint {
+        let view = GlobalState::global(cx).text_view_state().cloned();
+        for (element, line) in prepaint {
+            if let (Some(view), Some((line, row))) = (&view, *line) {
+                view.read(cx).line_painted(line, row);
+            }
             element.paint(window, cx);
         }
     }

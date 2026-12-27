@@ -38,6 +38,8 @@ pub struct Task {
 pub struct Block {
     pub id: u64,
     pub bytes: Range<usize>,
+    /// Zero-based source line where the block starts. Positions in `ast` count from it.
+    pub line: usize,
     /// Original source is retained for identity and source tools, never reparsed for rendering.
     pub source: Arc<str>,
     /// A complete top-level display equation, never an inline span or a code sample.
@@ -798,6 +800,7 @@ fn build(source: &str, previous: Option<&Preview>, keep_tree: bool) -> Preview {
         result.blocks.push(Block {
             id,
             bytes: start..end,
+            line,
             source,
             display_math,
             text,

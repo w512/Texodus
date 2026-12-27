@@ -172,6 +172,7 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &mdast::Node, cx: &mut NodeC
         paragraph.set_span(span);
     }
 
+    let known = paragraph.children.len();
     let mut text = String::new();
 
     match node {
@@ -302,7 +303,21 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &mdast::Node, cx: &mut NodeC
         }
     }
 
+    let line = node.position().map(|pos| pos.start.line);
+    for child in &mut paragraph.children[known..] {
+        // Nested nodes know a more exact line.
+        child.line = child.line.or(line);
+    }
+
     text
+}
+
+/// The source line of the first line of code. A fence takes a line of its own.
+fn code_line(pos: &Option<markdown::unist::Position>, code: &str) -> Option<usize> {
+    let pos = pos.as_ref()?;
+    let rows = pos.end.line + 1 - pos.start.line;
+    let fenced = !code.is_empty() && code.split('\n').count() < rows;
+    Some(pos.start.line + usize::from(fenced))
 }
 
 pub(crate) fn ast_to_document(
@@ -400,12 +415,18 @@ fn ast_to_node(
             html: false,
             span: new_span(val.position, cx),
         },
-        Node::Code(raw) => BlockNode::CodeBlock(CodeBlock::new(
-            raw.value.into(),
-            raw.lang.map(|s| s.into()),
-            highlight_theme,
-            new_span(raw.position, cx),
-        )),
+        Node::Code(raw) => {
+            let line = code_line(&raw.position, &raw.value);
+            BlockNode::CodeBlock(
+                CodeBlock::new(
+                    raw.value.into(),
+                    raw.lang.map(|s| s.into()),
+                    highlight_theme,
+                    new_span(raw.position, cx),
+                )
+                .line(line),
+            )
+        }
         Node::Heading(val) => {
             let mut paragraph = Paragraph::default();
             val.children.iter().for_each(|c| {
@@ -418,12 +439,18 @@ fn ast_to_node(
                 span: new_span(val.position, cx),
             }
         }
-        Node::Math(val) => BlockNode::CodeBlock(CodeBlock::new(
-            val.value.into(),
-            None,
-            highlight_theme,
-            new_span(val.position, cx),
-        )),
+        Node::Math(val) => {
+            let line = code_line(&val.position, &val.value);
+            BlockNode::CodeBlock(
+                CodeBlock::new(
+                    val.value.into(),
+                    None,
+                    highlight_theme,
+                    new_span(val.position, cx),
+                )
+                .line(line),
+            )
+        }
         Node::Html(val) => match super::html::parse(&val.value, cx) {
             Ok(el) => BlockNode::Root {
                 children: el.blocks,
@@ -437,24 +464,42 @@ fn ast_to_node(
                 BlockNode::Paragraph(Paragraph::new(val.value))
             }
         },
-        Node::MdxFlowExpression(val) => BlockNode::CodeBlock(CodeBlock::new(
-            val.value.into(),
-            Some("mdx".into()),
-            highlight_theme,
-            new_span(val.position, cx),
-        )),
-        Node::Yaml(val) => BlockNode::CodeBlock(CodeBlock::new(
-            val.value.into(),
-            Some("yml".into()),
-            highlight_theme,
-            new_span(val.position, cx),
-        )),
-        Node::Toml(val) => BlockNode::CodeBlock(CodeBlock::new(
-            val.value.into(),
-            Some("toml".into()),
-            highlight_theme,
-            new_span(val.position, cx),
-        )),
+        Node::MdxFlowExpression(val) => {
+            let line = code_line(&val.position, &val.value);
+            BlockNode::CodeBlock(
+                CodeBlock::new(
+                    val.value.into(),
+                    Some("mdx".into()),
+                    highlight_theme,
+                    new_span(val.position, cx),
+                )
+                .line(line),
+            )
+        }
+        Node::Yaml(val) => {
+            let line = code_line(&val.position, &val.value);
+            BlockNode::CodeBlock(
+                CodeBlock::new(
+                    val.value.into(),
+                    Some("yml".into()),
+                    highlight_theme,
+                    new_span(val.position, cx),
+                )
+                .line(line),
+            )
+        }
+        Node::Toml(val) => {
+            let line = code_line(&val.position, &val.value);
+            BlockNode::CodeBlock(
+                CodeBlock::new(
+                    val.value.into(),
+                    Some("toml".into()),
+                    highlight_theme,
+                    new_span(val.position, cx),
+                )
+                .line(line),
+            )
+        }
         Node::MdxJsxTextElement(val) => {
             let mut paragraph = Paragraph::default();
             val.children.iter().for_each(|c| {

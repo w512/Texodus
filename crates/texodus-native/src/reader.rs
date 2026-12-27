@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::RopeExt as _;
 use gpui_component::text::markdown_ast::{self as ast, Node};
 use gpui_component::{
     highlighter::HighlightTheme,
@@ -605,6 +606,28 @@ impl Desk {
             .when_some(self.search_bar(true, cx), |b, bar| b.child(bar))
             .into_any_element()
     }
+    fn number_font(&self, cx: &App) -> (Font, Pixels) {
+        (
+            font(themes::font(self.prefs.editor_font, cx)),
+            px(f32::from(self.prefs.preview_font_size())),
+        )
+    }
+    /// Width that line numbers add to the preview column.
+    pub(super) fn preview_gutter(&self, cx: &App) -> Pixels {
+        if !self.prefs.preview_lines || self.effective_layout() == Layout::Editor {
+            return px(0.);
+        }
+        let lines = self.tabs.current().view.input.read(cx).text().lines_len();
+        let digits = lines.to_string().len().max(3);
+        let (font, size) = self.number_font(cx);
+        let system = cx.text_system();
+        let digit = system
+            .advance(system.resolve_font(&font), size, '0')
+            .map_or(size, |advance| advance.width);
+        let numbers = digit * digits as f32 + NUMBER_LEFT + NUMBER_RIGHT;
+        // Whole pixels, so equal text also wraps equally in both panes.
+        (numbers - column::PREVIEW_SIDE).max(px(0.)).ceil()
+    }
     pub(super) fn reader(&self, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         let doc = self.tabs.current();
         let pane = &doc.view;
@@ -612,14 +635,19 @@ impl Desk {
         let stamp = doc.stamp;
         let mut body = v_flex().relative().size_full().bg(cx.theme().background);
         let width = self.column_width();
-        let wrap = move |item: AnyElement| {
+        let gutter = self.writing.panes.gutter;
+        let wrap = move |item: AnyElement, numbers: Option<AnyElement>| {
             div().w_full().flex().justify_center().child(
                 div()
                     .w_full()
                     .min_w_0()
-                    .when_some(width, |b, width| b.max_w(width))
-                    .px(column::PREVIEW_SIDE)
-                    .child(item),
+                    .when_some(width, |b, width| b.max_w(width + gutter))
+                    .pl(column::PREVIEW_SIDE + gutter)
+                    .pr(column::PREVIEW_SIDE)
+                    .relative()
+                    .child(item)
+                    // Painted after the text, when the rows of its lines are known.
+                    .children(numbers),
             )
         };
         if page.model.limited {
@@ -629,6 +657,7 @@ impl Desk {
                     .text_color(cx.theme().muted_foreground)
                     .child("Some oversized or deeply nested blocks are simplified or hidden. Open the editor for the full text.")
                     .into_any_element(),
+                None,
             ));
         }
         if page.model.blocks.is_empty() {
@@ -642,6 +671,7 @@ impl Desk {
                             "Start writing to see your preview."
                         })
                         .into_any_element(),
+                    None,
                 ));
             }
             return self.preview_panel(body, cx);
@@ -679,7 +709,9 @@ impl Desk {
             .absolute()
             .size_full(),
         );
-        let render_block = move |i: usize, cx: &mut App| {
+        let numbers = self.prefs.preview_lines.then(|| self.number_font(cx));
+        let blocks = pane.page.clone();
+        let render_block = move |i: usize, rows: Option<Rows>, cx: &mut App| {
             let theme = cx.theme();
             let Some(block) = page.model.blocks.get(i) else {
                 return div().into_any_element();
@@ -688,6 +720,7 @@ impl Desk {
             if let Some(Ok(diagram)) = diagram {
                 let mut zoom = f32::from(size) / 14.;
                 let available = viewport.get();
+                let available = available - gutter;
                 let inner = f32::from(
                     width.unwrap_or(available).min(available) - column::PREVIEW_SIDE * 2.,
                 );
@@ -762,6 +795,10 @@ impl Desk {
                     }),
                 }
             }))
+            .on_line(rows.map(|rows| {
+                std::rc::Rc::new(move |line, row| rows.borrow_mut().push((line, row)))
+                    as std::rc::Rc<gpui_component::text::LineHandlerFn>
+            }))
             .on_task_toggle(move |local, checked, w, cx| {
                 if let Some(task) = tasks.iter().find(|t| t.item == base + local) {
                     windows::task(stamp, task.item, checked, w, cx)
@@ -835,7 +872,12 @@ impl Desk {
         // individual rows are constrained to the configured reading width.
         let body = body.child(
             list(pane.scroll.clone(), move |i, _, cx| {
-                wrap(render_block(i, cx)).into_any_element()
+                let rows = numbers.is_some().then(Rows::default);
+                let numbers = numbers.clone().zip(rows.clone()).map(|(font, rows)| {
+                    let first = blocks.model.blocks.get(i).map_or(0, |block| block.line);
+                    line_numbers(first, rows, font, leading, gutter)
+                });
+                wrap(render_block(i, rows, cx), numbers).into_any_element()
             })
             .pt(column::TOP)
             .pb(px(17.))
@@ -845,6 +887,59 @@ impl Desk {
         );
         self.preview_panel(body, cx)
     }
+}
+
+const NUMBER_LEFT: Pixels = px(6.);
+const NUMBER_RIGHT: Pixels = px(14.);
+
+/// Source lines of a block, counted from 1, and the rows where they start.
+type Rows = std::rc::Rc<std::cell::RefCell<Vec<(usize, Bounds<Pixels>)>>>;
+
+/// Numbers beside the rows of a block that starts at the zero-based source line `first`.
+fn line_numbers(
+    first: usize,
+    rows: Rows,
+    (font, size): (Font, Pixels),
+    leading: Pixels,
+    gutter: Pixels,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, w, cx| {
+            let mut rows = rows.take();
+            if rows.is_empty() {
+                // A picture, a formula or a rule has no text rows.
+                let row = gpui::size(bounds.size.width, leading);
+                rows.push((1, Bounds::new(bounds.origin, row)));
+            }
+            let color = cx.theme().muted_foreground;
+            for (line, row) in rows {
+                let text = SharedString::from((first + line).to_string());
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let number = w.text_system().shape_line(text, size, &[run], None);
+                let origin = point(bounds.right() - number.width, row.center().y - leading / 2.);
+                #[cfg(feature = "smoke")]
+                cx.default_global::<super::smoke::PreviewLines>()
+                    .0
+                    .insert(first + line, origin.y);
+                _ = number.paint(origin, leading, TextAlign::Left, None, w, cx);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    // The text starts after the gutter and the margin.
+    .w(gutter + column::PREVIEW_SIDE - NUMBER_RIGHT)
+    .h_full()
+    .into_any_element()
 }
 
 /// Line height of a block, relative to its font, and the space under it that stands for the

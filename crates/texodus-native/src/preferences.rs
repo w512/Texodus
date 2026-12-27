@@ -419,6 +419,17 @@ impl Preferences {
         );
         row!(
             Text,
+            "text line numbers preview",
+            Self::choices(
+                "Line Numbers in Preview",
+                s.preview_lines,
+                &toggle,
+                |s, v| s.preview_lines = v,
+                cx
+            )
+        );
+        row!(
+            Text,
             "text layout editor split preview",
             Self::choices(
                 "Layout",

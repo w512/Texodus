@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 
 pub(super) struct PreviewCopy(pub String);
 impl Global for PreviewCopy {}
+/// Tops of the line numbers painted in the preview.
+#[derive(Default)]
+pub(super) struct PreviewLines(pub std::collections::BTreeMap<usize, Pixels>);
+impl Global for PreviewLines {}
 /// Replaces the system clipboard, which belongs to the user.
 pub(super) struct TestClipboard(pub ClipboardItem);
 impl Global for TestClipboard {}
@@ -1284,8 +1288,10 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(view!(|d,_,_|d.column_width()),Some(px(704.)));
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         pause!(250);
-        // Without line numbers the preview column is narrower.
-        let right=right-f32::from(extra)/2.;
+        until!(view!(|d,_,_|d.writing.panes.gutter>px(0.)));
+        pause!(100);
+        // The columns differ by the width of their line numbers.
+        let right=right-f32::from(extra-view!(|d,_,_|d.writing.panes.gutter))/2.;
         edge_drag!(right,right+40.,1);
         release_edge!(right+40.);
         assert_eq!(view!(|d,_,_|d.prefs.document_width),784);
@@ -1329,12 +1335,13 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         pause!(300);
-        // The text starts at x=27. Scale the selection span with the preview font.
-        let word_end=27.+63.*f32::from(view!(|d,_,_|d.prefs.preview_font_size()))/14.;
-        let forward=select_preview!(28.,word_end);
+        // The text starts after the line numbers. Scale the selection span with the preview font.
+        let start=f32::from(column::PREVIEW_SIDE+view!(|d,_,_|d.writing.panes.gutter))+1.;
+        let word_end=start-1.+63.*f32::from(view!(|d,_,_|d.prefs.preview_font_size()))/14.;
+        let forward=select_preview!(start,word_end);
         capture!("wrapped-selection.png");
         assert_eq!(forward,"DeepSeek");
-        assert_eq!(select_preview!(word_end,28.),"DeepSeek");
+        assert_eq!(select_preview!(word_end,start),"DeepSeek");
         macro_rules! selected_preview {
             () => {view!(|_,w,cx|gpui_component::WindowExt::selected_text(w,cx).trim().to_owned())};
         }
@@ -1379,7 +1386,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert_eq!(selected_preview!(),all);
         click!(55.,104.);
         assert!(selected_preview!().is_empty());
-        assert_eq!(select_preview!(word_end,28.),"DeepSeek");
+        assert_eq!(select_preview!(word_end,start),"DeepSeek");
         eprintln!("Select All / 221 preview blocks / scroll / menu copy / search focus / clear OK");
         preview_menu!(56.,104.);
         capture!("preview-menu.png");
@@ -1403,7 +1410,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         click!(838.,354.);
         until!(view!(|d,_,_|d.effective_layout()==Layout::Preview));
         pause!(250);
-        assert_eq!(select_preview!(word_end,28.),"DeepSeek");
+        assert_eq!(select_preview!(word_end,start),"DeepSeek");
         eprintln!("Preview context menu / Escape / copy selection, text and Markdown / margin / split OK");
         wheel!(600.,400.,-45.);
         assert_eq!(selected_preview!(),"DeepSeek","partly clipped paragraph");
@@ -1415,8 +1422,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         capture!("selection-restored.png");
         assert_eq!(selected_preview!(),"DeepSeek","restored selection");
         assert_eq!(hidden,"DeepSeek","copy offscreen");
-        assert_eq!(select_preview!(28.,38.),"D");
-        let multi=select_preview!(28.,200.,195.);
+        assert_eq!(select_preview!(start,start+10.),"D");
+        let multi=select_preview!(start,200.,195.);
         assert!(multi.starts_with("DeepSeek") && multi.contains("Second paragraph"),"{multi:?}");
         wheel!(600.,400.,-90.);
         assert_eq!(selected_preview!(),multi);
@@ -1558,7 +1565,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         pause!(300);
-        click!(55.,127.);
+        let x=55.+f32::from(view!(|d,_,_|d.writing.panes.gutter));
+        click!(x,127.);
         until!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>0));
         view!(|d,_,cx|{
             d.tabs.current().view.scroll.scroll_to(ListOffset{item_ix:0,offset_in_item:px(0.)});
@@ -1616,8 +1624,16 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         let gfm_original=text!();
         let block_count=view!(|d,_,_|d.tabs.current().view.page.model.blocks.len());
         capture!("gfm-split.png");
+        // A checkbox at the left edge of the preview text.
+        macro_rules! task_x {() => {view!(|d,_,_|{
+            let pane=d.tabs.current().view.scroll.viewport_bounds();
+            let gutter=d.writing.panes.gutter;
+            let column=d.column_width().map_or(pane.size.width,|width|(width+gutter).min(pane.size.width));
+            f32::from(pane.left()+(pane.size.width-column)/2.+column::PREVIEW_SIDE+gutter)+7.
+        })};}
         let task=view!(|d,_,_|f32::from(d.tabs.current().view.scroll.bounds_for_item(1).unwrap().top()+column::TOP))+13.;
-        click!(649.,task);
+        let x=task_x!();
+        click!(x,task);
         until!(text!().starts_with("# GFM 0.6\n\n- [x]"));
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         assert!(view!(|d,_,_|d.tabs.current().view.page.reused>=block_count-1));
@@ -1636,7 +1652,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         view!(|d,w,cx|d.run(Op::Preview,w,cx));
         capture!("gfm-preview.png");
         let task=view!(|d,_,_|f32::from(d.tabs.current().view.scroll.bounds_for_item(1).unwrap().top()+column::TOP))+13.;
-        click!(34.,task);
+        let x=task_x!();
+        click!(x,task);
         until!(text!().starts_with("# GFM 0.6\n\n- [x]"));
         key!("cmd-z");
         until!(text!()==gfm_original);
@@ -1828,6 +1845,37 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         assert!(seen.len()>1,"{seen:?}");
         assert!(view!(|d,_,_|d.tabs.current().view.follow.is_none()));
         eprintln!("Synchronized scrolling is continuous inside long paragraphs, in both directions and between frames OK ({} positions of one jump)",seen.len());
+        let numbered="# Title\n\nFirst line\nsecond **bold\nthird** line\n\n- one\n- two\n  - nested\n- three\n\n```rust\nlet a = 1;\n\nlet b = 2;\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n---\n\n> quote\n> again\n\n- item\n\nFormula $x^2$ here\nand after it\n";
+        source!(numbered,0..0);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
+        wheel!(300.,400.,20000.);
+        until!(view!(|d,_,_|d.tabs.current().view.follow.is_none()));
+        macro_rules! numbers {() => {{
+            view!(|_,_,cx|{cx.set_global(PreviewLines::default());cx.notify()});
+            pause!(200);
+            view!(|_,_,cx|cx.global::<PreviewLines>().0.clone())
+        }};}
+        let numbers=numbers!();
+        capture!("preview-lines.png");
+        let shown=numbers.keys().copied().collect::<Vec<_>>();
+        assert_eq!(shown,[1,3,4,5,7,8,9,10,13,14,15,18,20,22,24,25,27,29,30]);
+        view!(|d,_,cx|{
+            use gpui_component::RopeExt as _;
+            let state=d.tabs.current().view.input.read(cx);
+            for line in [3,4,5,7,8,9,10] {
+                let at=state.text().line_start_offset(line-1);
+                let source=state.range_to_bounds(&(at..at)).unwrap().top();
+                assert!((source-numbers[&line]).abs()<=px(1.),"{line}: {source:?} {numbers:?}");
+            }
+        });
+        let numbered_width=view!(|d,_,_|{assert!(d.writing.panes.gutter>px(0.));d.column_width().unwrap()});
+        view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_lines=false;d.changed(previous,w,cx)});
+        assert!(numbers!().is_empty());
+        assert!(view!(|d,_,_|d.writing.panes.gutter==px(0.)&&d.column_width().unwrap()>=numbered_width));
+        capture!("preview-lines-off.png");
+        view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_lines=true;d.changed(previous,w,cx)});
+        assert_eq!(numbers!(),numbers);
+        eprintln!("Preview line numbers / same rows as the editor / setting off and on OK");
         view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_font=preview_font;d.changed(previous,w,cx)});
         source!(&long,selection.clone());
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));

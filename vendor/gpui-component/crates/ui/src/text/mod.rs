@@ -125,6 +125,31 @@ pub struct TextMarks {
     pub on_active: Box<dyn Fn(gpui::Bounds<gpui::Pixels>, &mut Window, &mut App)>,
 }
 
+/// Receives a source line of the prepared AST and the window bounds of the row that shows its
+/// start. Lines are reported in ascending order on every paint, each one once.
+pub type LineHandlerFn = dyn Fn(usize, gpui::Bounds<gpui::Pixels>);
+/// Starts of source lines in rendered text: byte offsets and line numbers.
+pub(crate) type LineStarts = Vec<(usize, usize)>;
+/// Add the lines that `text` starts when it is appended to `before`.
+pub(crate) fn add_line_starts(
+    lines: &mut LineStarts,
+    before: &str,
+    text: &str,
+    line: Option<usize>,
+) {
+    let Some(line) = line else {
+        return;
+    };
+    if before.is_empty() || before.ends_with('\n') {
+        lines.push((before.len(), line));
+    }
+    let breaks = text.match_indices('\n').enumerate();
+    lines.extend(
+        breaks
+            .filter(|(_, (at, _))| at + 1 < text.len())
+            .map(|(ix, (at, _))| (before.len() + at + 1, line + ix + 1)),
+    );
+}
 pub type TaskHandlerFn = dyn Fn(usize, bool, &mut Window, &mut App) + Send + Sync;
 /// Applications may resolve every Markdown image to validated, local image bytes.
 pub struct ImageHandler(

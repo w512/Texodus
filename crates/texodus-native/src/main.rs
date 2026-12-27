@@ -352,8 +352,8 @@ impl Desk {
             cx.notify()
         }
     }
-    /// Width of the preview column. The editor column is wider by the line numbers, so the
-    /// text itself has the same width in both.
+    /// Width of the preview column without line numbers. Both columns are wider by their line
+    /// numbers, so the text itself has the same width.
     fn column_width(&self) -> Option<Pixels> {
         if let Some(width) = self.writing.resize.and_then(column::Drag::column_width) {
             return self.split_width(Some(px(width as f32)));
@@ -450,11 +450,12 @@ impl Render for Desk {
         }
         let modal = self.file_prompt.is_some();
         self.writing.format_bounds = None;
-        let matched = self.panes_match();
+        self.writing.panes.gutter = self.preview_gutter(cx);
+        let measured = (self.panes_match(), self.writing.panes.gutter);
         let pane = &mut self.tabs.get_mut(self.tabs.active).unwrap().view;
-        if pane.matched != matched {
-            // Block spacing differs, also in blocks that are not visible now.
-            pane.matched = matched;
+        if pane.measured != measured {
+            // Spacing or width differs, also in blocks that are not visible now.
+            pane.measured = measured;
             pane.scroll.remeasure();
         }
         let doc = self.tabs.current();

@@ -114,6 +114,8 @@ pub struct Settings {
     /// Independent preview size, retained while the editor and preview are linked.
     pub preview_size: u8,
     pub sync_font_size: bool,
+    /// Number the source lines in the preview.
+    pub preview_lines: bool,
     pub smart_typing: bool,
     pub sync: bool,
     pub sidebar: bool,
@@ -140,6 +142,7 @@ impl Default for Settings {
             document_width: 0,
             preview_size: 15,
             sync_font_size: true,
+            preview_lines: true,
             smart_typing: true,
             sync: true,
             sidebar: false,

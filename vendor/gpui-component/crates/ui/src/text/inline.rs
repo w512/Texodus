@@ -26,6 +26,7 @@ pub(super) struct Inline {
     links: Rc<Vec<(Range<usize>, LinkMark)>>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     styled_text: StyledText,
+    lines: super::LineStarts,
 
     state: Arc<Mutex<InlineState>>,
 }
@@ -64,7 +65,35 @@ impl Inline {
             highlights,
             text: text.clone(),
             styled_text: StyledText::new(text),
+            lines: vec![],
             state,
+        }
+    }
+
+    /// Source lines that start in this text.
+    pub(super) fn lines(mut self, lines: super::LineStarts) -> Self {
+        self.lines = lines;
+        self
+    }
+
+    fn report_lines(&self, text_layout: &TextLayout, window: &Window, cx: &App) {
+        let Some(view) = GlobalState::global(cx).text_view_state() else {
+            return;
+        };
+        let bottom = window.content_mask().bounds.bottom();
+        let left = text_layout.bounds().left();
+        for &(offset, line) in &self.lines {
+            let Some(at) = text_layout.position_for_index(offset) else {
+                continue;
+            };
+            if at.y > bottom {
+                break;
+            }
+            let row = Bounds::new(
+                point(left, at.y),
+                gpui::size(text_layout.bounds().size.width, text_layout.line_height()),
+            );
+            view.read(cx).line_painted(line, row);
         }
     }
 
@@ -462,6 +491,7 @@ impl Element for Inline {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
         }
 
+        self.report_lines(&text_layout, window, cx);
         self.paint_marks(&text_layout, &bounds, window, cx);
         if let Some(selection) = &state.selection {
             let color = cx.theme().selection;
