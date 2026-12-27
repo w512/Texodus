@@ -1292,12 +1292,26 @@ impl BlockNode {
 
                     for (child_ix, child) in children.iter().enumerate() {
                         match child {
-                            BlockNode::Paragraph { .. } => {
-                                let last_not_list = child_ix > 0
-                                    && !matches!(children[child_ix - 1], BlockNode::List { .. });
-
-                                let text = child.render_block(
+                            BlockNode::Break { .. }
+                            | BlockNode::Definition { .. }
+                            | BlockNode::Unknown => {}
+                            BlockNode::List { .. } => {
+                                items.push(div().ml(rems(1.)).child(child.render_block(
                                     NodeRenderOptions {
+                                        depth: options.depth + 1,
+                                        todo: checked.is_some(),
+                                        is_last: true,
+                                        ..options
+                                    },
+                                    node_cx,
+                                    window,
+                                    cx,
+                                )));
+                            }
+                            _ => {
+                                let content = child.render_block(
+                                    NodeRenderOptions {
+                                        ix: child_ix,
                                         depth: options.depth + 1,
                                         todo: checked.is_some(),
                                         is_last: true,
@@ -1308,22 +1322,22 @@ impl BlockNode {
                                     cx,
                                 );
 
-                                // Continuation paragraph — stack vertically below
-                                // the previous row, indented to align with the text
-                                // column (past bullet/number prefix).
-                                if last_not_list {
-                                    if let Some(preceding_row) = items.pop() {
-                                        items.push(
-                                            v_flex().child(preceding_row).child(
-                                                div()
-                                                    .w_full()
-                                                    .pl(rems(0.75))
-                                                    .overflow_hidden()
-                                                    .child(text),
-                                            ),
-                                        );
-                                        continue;
-                                    }
+                                // Later blocks stack below the first row, indented past
+                                // its bullet or number.
+                                if child_ix > 0 {
+                                    let boxed = !matches!(
+                                        child,
+                                        BlockNode::Paragraph(_) | BlockNode::Heading { .. }
+                                    );
+                                    items.push(
+                                        div()
+                                            .w_full()
+                                            .pl(rems(0.75))
+                                            .when(boxed, |this| this.py(rems(0.375)))
+                                            .overflow_hidden()
+                                            .child(content),
+                                    );
+                                    continue;
                                 }
 
                                 items.push(
@@ -1382,24 +1396,14 @@ impl BlockNode {
                                             )
                                         })
                                         .child(
-                                            div().flex_1().min_w_0().overflow_hidden().child(text),
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .child(content),
                                         ),
                                 );
                             }
-                            BlockNode::List { .. } => {
-                                items.push(div().ml(rems(1.)).child(child.render_block(
-                                    NodeRenderOptions {
-                                        depth: options.depth + 1,
-                                        todo: checked.is_some(),
-                                        is_last: true,
-                                        ..options
-                                    },
-                                    node_cx,
-                                    window,
-                                    cx,
-                                )));
-                            }
-                            _ => {}
                         }
                     }
                     items

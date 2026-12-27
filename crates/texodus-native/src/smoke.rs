@@ -1875,6 +1875,15 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         capture!("preview-lines-off.png");
         view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_lines=true;d.changed(previous,w,cx)});
         assert_eq!(numbers!(),numbers);
+        // Every kind of block inside a list item, and one bullet per item.
+        let nested="- item\n\n  ```\n  inside\n  ```\n\n  | A |\n  | --- |\n  | 1 |\n\n  > quote\n\n  after\n\n  - nested\n\n  tail\n\n1. ```\n   first\n   ```\n\n- [ ] task\n\n  ```\n  code\n  ```\n";
+        source!(nested,0..0);
+        until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
+        let rows=numbers!();
+        capture!("list-blocks.png");
+        assert_eq!(rows.keys().copied().collect::<Vec<_>>(),[1,4,7,9,11,13,15,17,20,23,26]);
+        assert!(rows.values().is_sorted_by(|a,b|a<b),"{rows:?}");
+        eprintln!("Code, tables and quotes inside list items OK");
         eprintln!("Preview line numbers / same rows as the editor / setting off and on OK");
         view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_font=preview_font;d.changed(previous,w,cx)});
         source!(&long,selection.clone());
