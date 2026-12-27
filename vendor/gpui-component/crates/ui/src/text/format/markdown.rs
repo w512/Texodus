@@ -167,6 +167,7 @@ fn parse_paragraph(paragraph: &mut Paragraph, node: &mdast::Node, cx: &mut NodeC
     let span = node.position().map(|pos| Span {
         start: cx.offset + pos.start.offset,
         end: cx.offset + pos.end.offset,
+        lines: Some((pos.start.line, pos.end.line)),
     });
     if let Some(span) = span {
         paragraph.set_span(span);
@@ -348,6 +349,7 @@ fn new_span(pos: Option<markdown::unist::Position>, cx: &NodeContext) -> Option<
     Some(Span {
         start: cx.offset + pos.start.offset,
         end: cx.offset + pos.end.offset,
+        lines: Some((pos.start.line, pos.end.line)),
     })
 }
 

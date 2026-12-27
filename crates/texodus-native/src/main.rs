@@ -378,6 +378,10 @@ impl Desk {
             && self.prefs.sync
             && self.prefs.size == self.prefs.preview_font_size()
     }
+    /// Every source line keeps a row of its own in the preview, as in the editor.
+    fn line_grid(&self) -> bool {
+        self.prefs.preview_lines || self.panes_match()
+    }
     /// Line height in whole physical pixels. The preview rounds it, the editor does not.
     fn leading(&self, size: u8, w: &Window) -> Pixels {
         w.pixel_snap(px(
@@ -451,7 +455,7 @@ impl Render for Desk {
         let modal = self.file_prompt.is_some();
         self.writing.format_bounds = None;
         self.writing.panes.gutter = self.preview_gutter(cx);
-        let measured = (self.panes_match(), self.writing.panes.gutter);
+        let measured = (self.line_grid(), self.writing.panes.gutter);
         let pane = &mut self.tabs.get_mut(self.tabs.active).unwrap().view;
         if pane.measured != measured {
             // Spacing or width differs, also in blocks that are not visible now.

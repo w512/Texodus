@@ -86,14 +86,15 @@ impl Inline {
             let Some(at) = text_layout.position_for_index(offset) else {
                 continue;
             };
-            if at.y > bottom {
-                break;
-            }
             let row = Bounds::new(
                 point(left, at.y),
                 gpui::size(text_layout.bounds().size.width, text_layout.line_height()),
             );
             view.read(cx).line_painted(line, row);
+            // The first hidden row still bounds the lines before it.
+            if at.y > bottom {
+                break;
+            }
         }
     }
 

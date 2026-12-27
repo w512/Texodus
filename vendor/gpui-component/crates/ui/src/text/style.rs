@@ -29,6 +29,9 @@ pub struct TextViewStyle {
     /// Style refinement applied to each table cell.
     pub table_cell: StyleRefinement,
     pub is_dark: bool,
+    /// Height of a source line. Blank lines, code fences and rules inside a block then take a
+    /// row each, as in an editor. Applies to a prepared AST.
+    pub source_row: Option<Pixels>,
 }
 
 impl PartialEq for TextViewStyle {
@@ -36,6 +39,7 @@ impl PartialEq for TextViewStyle {
         self.paragraph_gap == other.paragraph_gap
             && self.heading_base_font_size == other.heading_base_font_size
             && self.highlight_theme == other.highlight_theme
+            && self.source_row == other.source_row
     }
 }
 
@@ -50,6 +54,7 @@ impl Default for TextViewStyle {
             table: StyleRefinement::default(),
             table_cell: StyleRefinement::default(),
             is_dark: false,
+            source_row: None,
         }
     }
 }

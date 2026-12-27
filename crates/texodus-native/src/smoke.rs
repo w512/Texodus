@@ -1414,7 +1414,8 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         eprintln!("Preview context menu / Escape / copy selection, text and Markdown / margin / split OK");
         wheel!(600.,400.,-45.);
         assert_eq!(selected_preview!(),"DeepSeek","partly clipped paragraph");
-        wheel!(600.,400.,-1800.);
+        // One event cannot pass blocks that have no height yet.
+        for _ in 0..6 {wheel!(600.,400.,-300.);}
         assert!(view!(|d,_,_|d.tabs.current().view.scroll.logical_scroll_top().item_ix>6));
         let hidden=selected_preview!();
         wheel!(600.,400.,2400.);
@@ -1857,12 +1858,19 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         }};}
         let numbers=numbers!();
         capture!("preview-lines.png");
-        let shown=numbers.keys().copied().collect::<Vec<_>>();
-        assert_eq!(shown,[1,3,4,5,7,8,9,10,13,14,15,18,20,22,24,25,27,29,30]);
+        // Every line has a number, also blank ones and hidden markup.
+        macro_rules! all_lines {($numbers:expr,$least:expr) => {
+            let last=*$numbers.keys().last().unwrap();
+            assert!(last>=$least,"{:?}",$numbers);
+            assert!($numbers.keys().copied().eq(1..=last),"{:?}",$numbers);
+            assert!($numbers.values().is_sorted_by(|a,b|a<b),"{:?}",$numbers);
+        };}
+        all_lines!(numbers,27);
         view!(|d,_,cx|{
             use gpui_component::RopeExt as _;
             let state=d.tabs.current().view.input.read(cx);
-            for line in [3,4,5,7,8,9,10] {
+            // The heading takes some room from the blank line under it.
+            for line in 3..=17 {
                 let at=state.text().line_start_offset(line-1);
                 let source=state.range_to_bounds(&(at..at)).unwrap().top();
                 assert!((source-numbers[&line]).abs()<=px(1.),"{line}: {source:?} {numbers:?}");
@@ -1881,8 +1889,7 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
         until!(view!(|d,_,_|d.tabs.current().view.rendered==Some(d.tabs.current().stamp)));
         let rows=numbers!();
         capture!("list-blocks.png");
-        assert_eq!(rows.keys().copied().collect::<Vec<_>>(),[1,4,7,9,11,13,15,17,20,23,26]);
-        assert!(rows.values().is_sorted_by(|a,b|a<b),"{rows:?}");
+        all_lines!(rows,26);
         eprintln!("Code, tables and quotes inside list items OK");
         eprintln!("Preview line numbers / same rows as the editor / setting off and on OK");
         view!(|d,w,cx|{let previous=d.prefs;d.prefs.preview_font=preview_font;d.changed(previous,w,cx)});

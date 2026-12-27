@@ -96,6 +96,25 @@ enum BlockTextKind {
 }
 
 impl BlockNode {
+    /// The last source line with content. The parser adds the blank lines under a list to it.
+    fn last_line(&self) -> Option<usize> {
+        if let Self::List { children, .. } | Self::ListItem { children, .. } = self
+            && let Some(line) = children.last().and_then(Self::last_line)
+        {
+            return Some(line);
+        }
+        Some(self.span()?.lines?.1)
+    }
+
+    /// Room for the source lines between two adjacent blocks.
+    fn rows_after(&self, next: &BlockNode, node_cx: &NodeContext) -> Option<Div> {
+        let row = node_cx.style.source_row?;
+        let end = self.last_line()?;
+        let start = next.span()?.lines?.0;
+        let blank = start.checked_sub(end + 1).filter(|blank| *blank > 0)?;
+        Some(div().flex_shrink_0().h(row * blank as f32))
+    }
+
     pub(super) fn is_list_item(&self) -> bool {
         matches!(self, Self::ListItem { .. })
     }
@@ -347,6 +366,8 @@ impl TextMark {
 pub struct Span {
     pub start: usize,
     pub end: usize,
+    /// The first and the last source line.
+    pub lines: Option<(usize, usize)>,
 }
 
 impl From<Span> for ElementId {
@@ -759,6 +780,13 @@ impl CodeBlock {
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(cx.theme().mono_font_size)
                     .relative()
+                    .when_some(style.source_row, |this, row| {
+                        let fenced = self
+                            .span
+                            .and_then(|span| span.lines)
+                            .is_some_and(|(first, _)| self.line.is_some_and(|line| line > first));
+                        this.line_height(row).when(fenced, |this| this.py(row))
+                    })
                     .refine_style(&style.code_block)
                     .child(
                         Inline::new("code", self.state.clone(), vec![], self.styles()).lines(lines),
@@ -1291,6 +1319,9 @@ impl BlockNode {
                     let mut items: Vec<Div> = Vec::with_capacity(children.len());
 
                     for (child_ix, child) in children.iter().enumerate() {
+                        if child_ix > 0 {
+                            items.extend(children[child_ix - 1].rows_after(child, node_cx));
+                        }
                         match child {
                             BlockNode::Break { .. }
                             | BlockNode::Definition { .. }
@@ -1325,10 +1356,11 @@ impl BlockNode {
                                 // Later blocks stack below the first row, indented past
                                 // its bullet or number.
                                 if child_ix > 0 {
-                                    let boxed = !matches!(
-                                        child,
-                                        BlockNode::Paragraph(_) | BlockNode::Heading { .. }
-                                    );
+                                    let boxed = node_cx.style.source_row.is_none()
+                                        && !matches!(
+                                            child,
+                                            BlockNode::Paragraph(_) | BlockNode::Heading { .. }
+                                        );
                                     items.push(
                                         div()
                                             .w_full()
@@ -1561,7 +1593,7 @@ impl BlockNode {
         }
 
         div()
-            .pb(rems(1.))
+            .when(node_cx.style.source_row.is_none(), |this| this.pb(rems(1.)))
             .w_full()
             .child(
                 // Scroll viewport: clips and scrolls horizontally (overflow-x
@@ -1646,7 +1678,7 @@ impl BlockNode {
         }
 
         div()
-            .pb(rems(1.))
+            .when(node_cx.style.source_row.is_none(), |this| this.pb(rems(1.)))
             .w_full()
             .child(
                 div()
@@ -1729,8 +1761,17 @@ impl BlockNode {
                         .children({
                             let children_len = children.len();
                             children.into_iter().enumerate().map(move |(index, c)| {
-                                let is_last = index == children_len - 1;
-                                c.render_block(options.is_last(is_last), node_cx, window, cx)
+                                let rows = index
+                                    .checked_sub(1)
+                                    .and_then(|ix| children[ix].rows_after(c, node_cx));
+                                let is_last =
+                                    index == children_len - 1 || node_cx.style.source_row.is_some();
+                                div().w_full().children(rows).child(c.render_block(
+                                    options.is_last(is_last),
+                                    node_cx,
+                                    window,
+                                    cx,
+                                ))
                             })
                         }),
                 )
@@ -1748,6 +1789,11 @@ impl BlockNode {
                     let mut item_index = start.saturating_sub(1);
                     for (ix, item) in children.into_iter().enumerate() {
                         let is_item = item.is_list_item();
+                        if ix > 0
+                            && let Some(rows) = children[ix - 1].rows_after(item, node_cx)
+                        {
+                            items.push(rows.into_any_element());
+                        }
 
                         items.push(Self::render_list_item(
                             item,
@@ -1784,6 +1830,9 @@ impl BlockNode {
             }
             BlockNode::HorizontalRule { .. } => div()
                 .pb(mb)
+                .when_some(node_cx.style.source_row, |this, row| {
+                    this.py((row - px(2.)) / 2.)
+                })
                 .child(div().id("horizontal-rule").bg(cx.theme().border).h(px(2.)))
                 .into_any_element(),
             BlockNode::Break { .. } => div().id("break").into_any_element(),

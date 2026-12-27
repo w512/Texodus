@@ -13,7 +13,10 @@ use std::{
     sync::{Arc, Weak},
     time::{Duration, SystemTime},
 };
-use texodus_core::preview::{self, Extra, MAX_BYTES, Preview};
+use texodus_core::{
+    document::Block,
+    preview::{self, Extra, MAX_BYTES, Preview},
+};
 
 #[derive(Default)]
 pub(super) struct Images(pub HashMap<String, Weak<gpui::Image>>);
@@ -467,6 +470,20 @@ impl Desk {
                     let old_top = old.get(top.item_ix).map(|b| (b.id, b.bytes.start));
                     pane.scroll
                         .splice(prefix..old.len() - suffix, new.len() - prefix - suffix);
+                    // The same block is taller or shorter when blank lines beside it change.
+                    let moved = new.len() as isize - old.len() as isize;
+                    for (ix, block) in new.iter().enumerate() {
+                        let was = if ix < prefix {
+                            ix
+                        } else if ix >= new.len() - suffix {
+                            (ix as isize - moved) as usize
+                        } else {
+                            continue;
+                        };
+                        if (old[was].before, old[was].after) != (block.before, block.after) {
+                            pane.scroll.remeasure_items(ix..ix + 1);
+                        }
+                    }
                     if let Some((id, byte)) = old_top
                         && !new.iter().any(|b| b.id == id)
                         && let Some(ix) = new.iter().position(|b| b.bytes.contains(&byte))
@@ -636,7 +653,7 @@ impl Desk {
         let mut body = v_flex().relative().size_full().bg(cx.theme().background);
         let width = self.column_width();
         let gutter = self.writing.panes.gutter;
-        let wrap = move |item: AnyElement, numbers: Option<AnyElement>| {
+        let wrap = move |item: AnyElement, before: Pixels, numbers: Option<AnyElement>| {
             div().w_full().flex().justify_center().child(
                 div()
                     .w_full()
@@ -644,6 +661,7 @@ impl Desk {
                     .when_some(width, |b, width| b.max_w(width + gutter))
                     .pl(column::PREVIEW_SIDE + gutter)
                     .pr(column::PREVIEW_SIDE)
+                    .pt(before)
                     .relative()
                     .child(item)
                     // Painted after the text, when the rows of its lines are known.
@@ -657,6 +675,7 @@ impl Desk {
                     .text_color(cx.theme().muted_foreground)
                     .child("Some oversized or deeply nested blocks are simplified or hidden. Open the editor for the full text.")
                     .into_any_element(),
+                px(0.),
                 None,
             ));
         }
@@ -671,6 +690,7 @@ impl Desk {
                             "Start writing to see your preview."
                         })
                         .into_any_element(),
+                    px(0.),
                     None,
                 ));
             }
@@ -696,7 +716,7 @@ impl Desk {
         let font = themes::font(self.prefs.preview_font, cx);
         let size = px(f32::from(self.prefs.preview_font_size()));
         let leading = self.leading(self.prefs.preview_font_size(), w);
-        let matched = self.panes_match();
+        let grid = self.line_grid();
         // The list borrows ListState mutably while constructing rows.
         // Measure the pane before its child list enters prepaint.
         let viewport = std::rc::Rc::new(std::cell::Cell::new(px(0.)));
@@ -716,6 +736,7 @@ impl Desk {
             let Some(block) = page.model.blocks.get(i) else {
                 return div().into_any_element();
             };
+            let after = leading * block.after.min(MAX_BLANK) as f32;
             let diagram = page.diagrams.get(&block.id);
             if let Some(Ok(diagram)) = diagram {
                 let mut zoom = f32::from(size) / 14.;
@@ -733,6 +754,7 @@ impl Desk {
                     .w_full()
                     .overflow_x_scroll()
                     .py_2()
+                    .when(grid, |row| row.pb(px(8.) + after))
                     .when(block.display_math, |row| row.flex())
                     .when(selected == Some(i), |b| b.bg(theme.muted).rounded_md())
                     .child(
@@ -775,6 +797,7 @@ impl Desk {
                 heading_base_font_size: size,
                 highlight_theme: theme.highlight_theme.clone(),
                 is_dark: theme.is_dark(),
+                source_row: grid.then_some(leading),
                 ..Default::default()
             })
             .selectable(true)
@@ -804,8 +827,8 @@ impl Desk {
                     windows::task(stamp, task.item, checked, w, cx)
                 }
             });
-            let (line, gap) = if matched {
-                matched_spacing(&block.ast, size, leading)
+            let (line, gap) = if grid {
+                grid_spacing(block, size, leading, after)
             } else {
                 (leading / size, px(8.))
             };
@@ -873,11 +896,16 @@ impl Desk {
         let body = body.child(
             list(pane.scroll.clone(), move |i, _, cx| {
                 let rows = numbers.is_some().then(Rows::default);
-                let numbers = numbers.clone().zip(rows.clone()).map(|(font, rows)| {
-                    let first = blocks.model.blocks.get(i).map_or(0, |block| block.line);
-                    line_numbers(first, rows, font, leading, gutter)
-                });
-                wrap(render_block(i, rows, cx), numbers).into_any_element()
+                let block = blocks.model.blocks.get(i);
+                let numbers = numbers
+                    .clone()
+                    .zip(rows.clone())
+                    .zip(block)
+                    .map(|((font, rows), block)| line_numbers(block, rows, font, leading, gutter));
+                let before = block
+                    .filter(|_| grid)
+                    .map_or(0, |block| block.before.min(MAX_BLANK));
+                wrap(render_block(i, rows, cx), leading * before as f32, numbers).into_any_element()
             })
             .pt(column::TOP)
             .pb(px(17.))
@@ -895,25 +923,56 @@ const NUMBER_RIGHT: Pixels = px(14.);
 /// Source lines of a block, counted from 1, and the rows where they start.
 type Rows = std::rc::Rc<std::cell::RefCell<Vec<(usize, Bounds<Pixels>)>>>;
 
-/// Numbers beside the rows of a block that starts at the zero-based source line `first`.
+/// Most blank rows between two blocks. A block that is too large for the preview can hide
+/// thousands of lines.
+const MAX_BLANK: usize = 200;
+
+/// Numbers beside a block and the blank lines around it.
 fn line_numbers(
-    first: usize,
+    block: &Block,
     rows: Rows,
     (font, size): (Font, Pixels),
     leading: Pixels,
     gutter: Pixels,
 ) -> AnyElement {
+    let first = block.line as isize;
+    let (before, count, after) = (block.before, block.rows, block.after);
     canvas(
         |_, _, _| {},
         move |bounds, _, w, cx| {
-            let mut rows = rows.take();
-            if rows.is_empty() {
+            let line = f32::from(leading);
+            let (top, bottom) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
+            let mut known = rows
+                .take()
+                .into_iter()
+                .map(|(line, row)| (line as isize, f32::from(row.center().y)))
+                .collect::<Vec<_>>();
+            if known.is_empty() {
                 // A picture, a formula or a rule has no text rows.
-                let row = gpui::size(bounds.size.width, leading);
-                rows.push((1, Bounds::new(bounds.origin, row)));
+                let start = top + line * (before.min(MAX_BLANK) as f32 + 0.5);
+                let end = bottom - line * (after.min(MAX_BLANK) as f32 + 0.5);
+                let step = (end - start).max(0.) / count.saturating_sub(1).max(1) as f32;
+                let step = step.max(f32::from(size) * NUMBER_STEP);
+                known.extend(
+                    (0..count)
+                        .map(|ix| (ix as isize + 1, start + step * ix as f32))
+                        .take_while(|(ix, y)| *ix == 1 || *y <= end + 1.),
+                );
             }
+            let lines = 1 - before as isize..(count + after) as isize + 1;
             let color = cx.theme().muted_foreground;
-            for (line, row) in rows {
+            let visible = w.content_mask().bounds;
+            for (line, center) in place_numbers(
+                &known,
+                lines,
+                (top, bottom),
+                line,
+                f32::from(size) * NUMBER_STEP,
+            ) {
+                let y = px(center) - leading / 2.;
+                if y + leading < visible.top() || y > visible.bottom() {
+                    continue;
+                }
                 let text = SharedString::from((first + line).to_string());
                 let run = TextRun {
                     len: text.len(),
@@ -924,11 +983,11 @@ fn line_numbers(
                     strikethrough: None,
                 };
                 let number = w.text_system().shape_line(text, size, &[run], None);
-                let origin = point(bounds.right() - number.width, row.center().y - leading / 2.);
+                let origin = point(bounds.right() - number.width, y);
                 #[cfg(feature = "smoke")]
                 cx.default_global::<super::smoke::PreviewLines>()
                     .0
-                    .insert(first + line, origin.y);
+                    .insert((first + line) as usize, origin.y);
                 _ = number.paint(origin, leading, TextAlign::Left, None, w, cx);
             }
         },
@@ -942,12 +1001,48 @@ fn line_numbers(
     .into_any_element()
 }
 
-/// Line height of a block, relative to its font, and the space under it that stands for the
-/// blank line of the source. A heading is larger than its source line, so it gets tighter lines
-/// and less space: together they take the same two rows.
-fn matched_spacing(ast: &Node, size: Pixels, leading: Pixels) -> (f32, Pixels) {
+/// Smallest distance between two numbers, relative to their font size.
+const NUMBER_STEP: f32 = 0.8;
+
+/// Vertical centers of line numbers. Lines without text go directly above the next known one,
+/// or are spread evenly where their markup takes less room than in the source. Numbers that
+/// would overlap are left out.
+fn place_numbers(
+    known: &[(isize, f32)],
+    lines: std::ops::Range<isize>,
+    (top, bottom): (f32, f32),
+    leading: f32,
+    step: f32,
+) -> Vec<(isize, f32)> {
+    let mut placed = vec![];
+    let mut last = (lines.start - 1, top - leading / 2.);
+    let end = (lines.end, bottom + leading / 2.);
+    for &next in known.iter().chain([&end]) {
+        let missing = next.0 - last.0;
+        if missing > 1 {
+            let distance = leading.min((next.1 - last.1) / missing as f32);
+            let mut previous = last.1;
+            for line in last.0 + 1..next.0 {
+                let y = next.1 - distance * (next.0 - line) as f32;
+                if y - previous >= step && next.1 - y >= step {
+                    placed.push((line, y));
+                    previous = y;
+                }
+            }
+        }
+        if next.0 < lines.end {
+            placed.push(next);
+        }
+        last = next;
+    }
+    placed
+}
+
+/// Line height of a block, relative to its font, and the space under it. A heading is larger
+/// than its source line, so it gets tighter lines and takes some room from the blank ones.
+fn grid_spacing(block: &Block, size: Pixels, leading: Pixels, after: Pixels) -> (f32, Pixels) {
     const HEADING_LINE: f32 = 1.25;
-    if let Node::Root(root) = ast
+    if let Node::Root(root) = block.ast.as_ref()
         && let [Node::Heading(heading)] = root.children.as_slice()
     {
         // Sizes and the bottom padding of headings in TextView.
@@ -959,9 +1054,10 @@ fn matched_spacing(ast: &Node, size: Pixels, leading: Pixels) -> (f32, Pixels) {
             _ => 1.,
         };
         let height = size * scale * HEADING_LINE + px(4.8);
-        return (HEADING_LINE, (leading * 2. - height).max(px(0.)));
+        let rows = leading * block.rows as f32 + after;
+        return (HEADING_LINE, (rows - height).max(px(0.)));
     }
-    (leading / size, leading)
+    (leading / size, after)
 }
 
 /// Scroll so that the search bar and the pane edges do not cover a match.
@@ -995,4 +1091,32 @@ pub(super) fn copy_preview(text: String, cx: &mut App) {
         return;
     }
     cx.write_to_clipboard(ClipboardItem::new_string(text));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place_numbers;
+
+    #[test]
+    fn hidden_lines_are_numbered_beside_the_text() {
+        // A fenced block: fences around two rows of code, two blank lines after it.
+        let rows = place_numbers(&[(2, 36.), (3, 60.)], 1..7, (0., 144.), 24., 12.);
+        assert_eq!(
+            rows,
+            [(1, 12.), (2, 36.), (3, 60.), (4, 84.), (5, 108.), (6, 132.)]
+        );
+        // Two lines before the first block, then a wrapped line above a blank one.
+        let rows = place_numbers(&[(1, 60.), (3, 156.)], -1..4, (0., 168.), 24., 12.);
+        assert_eq!(rows, [(-1, 12.), (0, 36.), (1, 60.), (2, 132.), (3, 156.)]);
+    }
+    #[test]
+    fn crowded_numbers_do_not_overlap() {
+        // The separator of a table has no row of its own.
+        let rows = place_numbers(&[(1, 16.), (3, 49.)], 1..4, (0., 66.), 24., 12.);
+        assert_eq!(rows, [(1, 16.), (2, 32.5), (3, 49.)]);
+        let rows = place_numbers(&[(1, 12.), (900, 60.)], 1..901, (0., 72.), 24., 12.);
+        assert_eq!(rows.first(), Some(&(1, 12.)));
+        assert_eq!(rows.last(), Some(&(900, 60.)));
+        assert!(rows.windows(2).all(|pair| pair[1].1 - pair[0].1 >= 12.));
+    }
 }

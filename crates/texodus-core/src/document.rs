@@ -40,6 +40,12 @@ pub struct Block {
     pub bytes: Range<usize>,
     /// Zero-based source line where the block starts. Positions in `ast` count from it.
     pub line: usize,
+    /// Source lines of the block itself.
+    pub rows: usize,
+    /// Lines before the first block and after this one that no other block shows: blank lines,
+    /// link definitions, comments.
+    pub before: usize,
+    pub after: usize,
     /// Original source is retained for identity and source tools, never reparsed for rendering.
     pub source: Arc<str>,
     /// A complete top-level display equation, never an inline span or a code sample.
@@ -801,6 +807,10 @@ fn build(source: &str, previous: Option<&Preview>, keep_tree: bool) -> Preview {
             id,
             bytes: start..end,
             line,
+            // A list also covers the blank lines under it.
+            rows: raw.trim_end().lines().count().max(1),
+            before: 0,
+            after: 0,
             source,
             display_math,
             text,
@@ -814,6 +824,19 @@ fn build(source: &str, previous: Option<&Preview>, keep_tree: bool) -> Preview {
         .blocks
         .windows(2)
         .all(|pair| pair[0].bytes.end <= pair[1].bytes.start);
+    // Footnotes are shown at the end, away from their lines.
+    let mut order = (0..result.blocks.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&ix| result.blocks[ix].line);
+    if let Some(&first) = order.first() {
+        result.blocks[first].before = result.blocks[first].line;
+    }
+    for (at, &ix) in order.iter().enumerate() {
+        let next = order
+            .get(at + 1)
+            .map_or(line_offsets.len(), |&next| result.blocks[next].line);
+        let block = &mut result.blocks[ix];
+        block.after = next.saturating_sub(block.line + block.rows);
+    }
     result.ast = Arc::new(Node::Root(mdast::Root {
         children: nodes,
         position: root.position().cloned(),

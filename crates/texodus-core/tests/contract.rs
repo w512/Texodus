@@ -955,6 +955,28 @@ fn reused_blocks_know_their_new_source_line() {
 }
 
 #[test]
+fn every_source_line_belongs_to_one_preview_block() {
+    for source in [
+        "text",
+        "\n\n# One\n\n\ntwo\nthree\n\n[a]: https://example.com\n\n- x\n\n- y\n\n\n",
+        "```\ncode\n\n```\n***\nlast\n",
+        "a[^1]\n\n[^1]: note\n\nb\n",
+    ] {
+        let page = Preview::live(source, &Preview::default());
+        let mut seen = page
+            .blocks
+            .iter()
+            .flat_map(|b| b.line - b.before..b.line + b.rows + b.after)
+            .collect::<Vec<_>>();
+        seen.sort_unstable();
+        let total = source.matches('\n').count() + 1;
+        assert_eq!(seen, (0..total).collect::<Vec<_>>(), "{source:?}");
+    }
+    let list = Preview::live("- a\n- b\n\ntext\n", &Preview::default());
+    assert_eq!((list.blocks[0].rows, list.blocks[0].after), (2, 1));
+}
+
+#[test]
 fn image_folder_setting_accepts_only_one_folder_name() {
     use texodus_core::settings::FolderName;
     assert_eq!(Settings::default().image_folder.as_str(), "assets");

@@ -74,7 +74,7 @@ PreparedMarkdown assumes the caller has applied its content policy. The generic 
 - InputState::index_for_mouse_position is public, so files dropped on the editor are inserted at the pointer.
 - TextView::marks paints search results over rendered text without touching the selection, and reports the bounds of the current one.
 - InputState::visual_row_count, line_to_visual_row and visual_row_to_line map source lines through soft wraps and folds for synchronized scrolling. They replace InputState::scroll_top_row. InputState::text_inset reports the width taken by line numbers and margins, so both panes can wrap text at the same width. The line-number gutter is rounded up to a whole pixel for the same reason.
-- TextView::on_line reports the window row where each source line of a prepared AST starts: lines of a paragraph, list items, table rows and code. Texodus numbers the preview with it.
+- TextView::on_line reports the window row where each source line of a prepared AST starts: lines of a paragraph, list items, table rows and code. Texodus numbers the preview with it. TextViewStyle::source_row gives blank lines, code fences and rules inside a block a row each, so every number has a place.
 - List items render every kind of block: code, tables, quotes and headings were dropped. Text after a nested list no longer repeats the bullet of its item.
 
 ## Maintenance and verification

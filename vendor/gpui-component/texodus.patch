@@ -584,7 +584,7 @@
  
      state: Arc<Mutex<InlineState>>,
  }
-@@ -64,10 +65,38 @@
+@@ -64,10 +65,39 @@
              highlights,
              text: text.clone(),
              styled_text: StyledText::new(text),
@@ -609,21 +609,22 @@
 +            let Some(at) = text_layout.position_for_index(offset) else {
 +                continue;
 +            };
-+            if at.y > bottom {
-+                break;
-+            }
 +            let row = Bounds::new(
 +                point(left, at.y),
 +                gpui::size(text_layout.bounds().size.width, text_layout.line_height()),
 +            );
 +            view.read(cx).line_painted(line, row);
++            // The first hidden row still bounds the lines before it.
++            if at.y > bottom {
++                break;
++            }
 +        }
 +    }
 +
      /// Get link at given mouse position.
      fn link_for_position(
          layout: &TextLayout,
-@@ -97,6 +126,24 @@
+@@ -97,6 +127,24 @@
          });
      }
  
@@ -648,7 +649,7 @@
      fn layout_selections(
          &self,
          text_layout: &TextLayout,
-@@ -137,37 +184,19 @@
+@@ -137,37 +185,19 @@
          else {
              return (is_selectable, false, None);
          };
@@ -692,7 +693,7 @@
                  )
              {
                  if selection.is_none() {
-@@ -175,11 +204,9 @@
+@@ -175,11 +205,9 @@
                  }
  
                  if let Some(selection) = selection.as_mut() {
@@ -705,7 +706,7 @@
          }
  
          (true, true, selection)
-@@ -188,30 +215,17 @@
+@@ -188,30 +216,17 @@
      fn text_line_bounds(
          &self,
          text_layout: &TextLayout,
@@ -740,7 +741,7 @@
              if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
                  if current_line_y == Some(pos.y) {
                      if let Some(current) = current_bounds.as_mut() {
-@@ -225,8 +239,6 @@
+@@ -225,8 +240,6 @@
                      current_bounds = Some(bounds);
                  }
              }
@@ -749,7 +750,7 @@
          }
  
          if let Some(current) = current_bounds {
-@@ -236,20 +248,27 @@
+@@ -236,20 +249,27 @@
          line_bounds
      }
  
@@ -780,7 +781,7 @@
              return;
          };
          let Some(end_position) = text_layout.position_for_index(end) else {
-@@ -264,7 +283,7 @@
+@@ -264,7 +284,7 @@
                      point(end_position.x, end_position.y + line_height),
                  ),
                  px(0.),
@@ -789,7 +790,7 @@
                  Edges::default(),
                  gpui::transparent_black(),
                  BorderStyle::default(),
-@@ -276,7 +295,7 @@
+@@ -276,7 +296,7 @@
                      point(bounds.right(), start_position.y + line_height),
                  ),
                  px(0.),
@@ -798,7 +799,7 @@
                  Edges::default(),
                  gpui::transparent_black(),
                  BorderStyle::default(),
-@@ -289,7 +308,7 @@
+@@ -289,7 +309,7 @@
                          point(bounds.right(), end_position.y),
                      ),
                      px(0.),
@@ -807,7 +808,7 @@
                      Edges::default(),
                      gpui::transparent_black(),
                      BorderStyle::default(),
-@@ -302,11 +321,40 @@
+@@ -302,11 +322,40 @@
                      point(end_position.x, end_position.y + line_height),
                  ),
                  px(0.),
@@ -849,7 +850,7 @@
          }
      }
  }
-@@ -398,8 +446,38 @@
+@@ -398,8 +447,38 @@
              .paint(global_id, None, bounds, &mut (), &mut (), window, cx);
  
          // layout selections
@@ -890,7 +891,7 @@
  
          state.selection = selection;
  
-@@ -413,17 +491,16 @@
+@@ -413,17 +492,16 @@
              window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
          }
  
@@ -913,7 +914,7 @@
                  crate::Root::register_selectable_text_inline(
                      &text_view_state,
                      text_bounds,
-@@ -522,7 +599,7 @@
+@@ -522,7 +600,7 @@
                      {
                          window.end_text_selection(cx);
                          cx.stop_propagation();
@@ -1405,7 +1406,42 @@
          span: Option<Span>,
      },
      ListItem {
-@@ -392,6 +393,8 @@
+@@ -95,6 +96,25 @@
+ }
+ 
+ impl BlockNode {
++    /// The last source line with content. The parser adds the blank lines under a list to it.
++    fn last_line(&self) -> Option<usize> {
++        if let Self::List { children, .. } | Self::ListItem { children, .. } = self
++            && let Some(line) = children.last().and_then(Self::last_line)
++        {
++            return Some(line);
++        }
++        Some(self.span()?.lines?.1)
++    }
++
++    /// Room for the source lines between two adjacent blocks.
++    fn rows_after(&self, next: &BlockNode, node_cx: &NodeContext) -> Option<Div> {
++        let row = node_cx.style.source_row?;
++        let end = self.last_line()?;
++        let start = next.span()?.lines?.0;
++        let blank = start.checked_sub(end + 1).filter(|blank| *blank > 0)?;
++        Some(div().flex_shrink_0().h(row * blank as f32))
++    }
++
+     pub(super) fn is_list_item(&self) -> bool {
+         matches!(self, Self::ListItem { .. })
+     }
+@@ -346,6 +366,8 @@
+ pub struct Span {
+     pub start: usize,
+     pub end: usize,
++    /// The first and the last source line.
++    pub lines: Option<(usize, usize)>,
+ }
+ 
+ impl From<Span> for ElementId {
+@@ -392,6 +414,8 @@
      pub(crate) image: Option<ImageNode>,
      /// The text styles, each tuple contains the range of the text and the style.
      pub(crate) marks: Vec<(Range<usize>, TextMark)>,
@@ -1414,7 +1450,7 @@
  
      state: Arc<Mutex<InlineState>>,
  }
-@@ -408,6 +411,7 @@
+@@ -408,6 +432,7 @@
              text: text.into(),
              image: None,
              marks: vec![],
@@ -1422,7 +1458,7 @@
              state: Arc::new(Mutex::new(InlineState::default())),
          }
      }
-@@ -609,6 +613,8 @@
+@@ -609,6 +634,8 @@
      highlight_theme: Arc<HighlightTheme>,
      state: Arc<Mutex<InlineState>>,
      pub span: Option<Span>,
@@ -1431,21 +1467,23 @@
  }
  
  impl PartialEq for CodeBlock {
-@@ -648,7 +654,13 @@
+@@ -648,9 +675,15 @@
              highlight_theme: Arc::new(highlight_theme.clone()),
              state,
              span: span.map(|s| s.into()),
 +            line: None,
          }
-+    }
-+
+     }
+ 
 +    pub(crate) fn line(mut self, line: Option<usize>) -> Self {
 +        self.line = line;
 +        self
-     }
- 
++    }
++
      pub(crate) fn styles(&self) -> Vec<(Range<usize>, HighlightStyle)> {
-@@ -731,6 +743,10 @@
+         let Some(lang) = &self.lang else {
+             return Vec::new();
+@@ -731,6 +764,10 @@
          cx: &mut App,
      ) -> AnyElement {
          let style = &node_cx.style;
@@ -1456,9 +1494,17 @@
  
          div()
              .when(!options.is_last, |this| this.pb(style.paragraph_gap))
-@@ -744,12 +760,9 @@
+@@ -743,13 +780,17 @@
+                     .font_family(cx.theme().mono_font_family.clone())
                      .text_size(cx.theme().mono_font_size)
                      .relative()
++                    .when_some(style.source_row, |this, row| {
++                        let fenced = self
++                            .span
++                            .and_then(|span| span.lines)
++                            .is_some_and(|(first, _)| self.line.is_some_and(|line| line > first));
++                        this.line_height(row).when(fenced, |this| this.py(row))
++                    })
                      .refine_style(&style.code_block)
 -                    .child(Inline::new(
 -                        "code",
@@ -1472,7 +1518,7 @@
                      .when_some(node_cx.code_block_actions.clone(), |this, actions| {
                          this.child(
                              div()
-@@ -777,6 +790,8 @@
+@@ -777,6 +818,8 @@
      pub(crate) style: TextViewStyle,
      pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
      pub(crate) markdown_extensions: Arc<MarkdownExtensions>,
@@ -1481,7 +1527,7 @@
  }
  
  impl NodeContext {
-@@ -798,7 +813,14 @@
+@@ -798,7 +841,14 @@
          let span = self.span;
          let children = &self.children;
  
@@ -1497,7 +1543,7 @@
              return InlineFlow::new(
                  span.unwrap_or_default(),
                  self.inline_flow_items(node_cx, cx),
-@@ -811,11 +833,15 @@
+@@ -811,11 +861,15 @@
          let mut text = String::new();
          let mut highlights: Vec<(Range<usize>, HighlightStyle)> = vec![];
          let mut links: Vec<(Range<usize>, LinkMark)> = vec![];
@@ -1513,7 +1559,7 @@
              text.push_str(&inline_node.text);
  
              if let Some(image) = &inline_node.image {
-@@ -830,11 +856,12 @@
+@@ -830,11 +884,12 @@
                              links.clone(),
                              highlights.clone(),
                          )
@@ -1527,7 +1573,7 @@
                          .id(ix)
                          .object_fit(ObjectFit::Contain)
                          .max_w(relative(1.))
-@@ -848,7 +875,7 @@
+@@ -848,7 +903,7 @@
                                  .on_click(move |_, window, cx| {
                                      window.end_text_selection(cx);
                                      cx.stop_propagation();
@@ -1536,7 +1582,7 @@
                                  })
                          })
                          .into_any_element(),
-@@ -920,8 +947,11 @@
+@@ -920,8 +975,11 @@
              if let Ok(mut state) = self.state.lock() {
                  state.set_text(text.into());
              }
@@ -1550,7 +1596,7 @@
          }
  
          div()
-@@ -941,10 +971,14 @@
+@@ -941,10 +999,14 @@
          let mut text = String::new();
          let mut highlights: Vec<(Range<usize>, HighlightStyle)> = vec![];
          let mut links: Vec<(Range<usize>, LinkMark)> = vec![];
@@ -1565,7 +1611,7 @@
              text.push_str(&inline_node.text);
  
              if let Some(image) = &inline_node.image {
-@@ -957,6 +991,7 @@
+@@ -957,6 +1019,7 @@
                          text: text.clone().into(),
                          links: links.clone(),
                          highlights: highlights.clone(),
@@ -1573,7 +1619,7 @@
                      });
                  }
  
-@@ -966,6 +1001,7 @@
+@@ -966,6 +1029,7 @@
                      title: image.title(),
                      width: image.width,
                      height: image.height,
@@ -1581,7 +1627,7 @@
                  });
  
                  text.clear();
-@@ -1036,6 +1072,7 @@
+@@ -1036,6 +1100,7 @@
                  text: text.into(),
                  links,
                  highlights,
@@ -1589,7 +1635,7 @@
              });
          }
  
-@@ -1244,7 +1281,7 @@
+@@ -1244,7 +1309,7 @@
                  children,
                  spread,
                  checked,
@@ -1598,9 +1644,13 @@
              } => v_flex()
                  .id(("li", options.ix))
                  .w_full()
-@@ -1255,12 +1292,26 @@
+@@ -1254,12 +1319,15 @@
+                     let mut items: Vec<Div> = Vec::with_capacity(children.len());
  
                      for (child_ix, child) in children.iter().enumerate() {
++                        if child_ix > 0 {
++                            items.extend(children[child_ix - 1].rows_after(child, node_cx));
++                        }
                          match child {
 -                            BlockNode::Paragraph { .. } => {
 -                                let last_not_list = child_ix > 0
@@ -1612,7 +1662,19 @@
 +                            | BlockNode::Unknown => {}
 +                            BlockNode::List { .. } => {
 +                                items.push(div().ml(rems(1.)).child(child.render_block(
+                                     NodeRenderOptions {
+                                         depth: options.depth + 1,
+                                         todo: checked.is_some(),
+@@ -1269,24 +1337,39 @@
+                                     node_cx,
+                                     window,
+                                     cx,
++                                )));
++                            }
++                            _ => {
++                                let content = child.render_block(
 +                                    NodeRenderOptions {
++                                        ix: child_ix,
 +                                        depth: options.depth + 1,
 +                                        todo: checked.is_some(),
 +                                        is_last: true,
@@ -1621,17 +1683,6 @@
 +                                    node_cx,
 +                                    window,
 +                                    cx,
-+                                )));
-+                            }
-+                            _ => {
-+                                let content = child.render_block(
-                                     NodeRenderOptions {
-+                                        ix: child_ix,
-                                         depth: options.depth + 1,
-                                         todo: checked.is_some(),
-                                         is_last: true,
-@@ -1271,22 +1322,22 @@
-                                     cx,
                                  );
  
 -                                // Continuation paragraph — stack vertically below
@@ -1647,16 +1698,16 @@
 -                                                    .overflow_hidden()
 -                                                    .child(text),
 -                                            ),
--                                        );
--                                        continue;
--                                    }
 +                                // Later blocks stack below the first row, indented past
 +                                // its bullet or number.
 +                                if child_ix > 0 {
-+                                    let boxed = !matches!(
-+                                        child,
-+                                        BlockNode::Paragraph(_) | BlockNode::Heading { .. }
-+                                    );
++                                    let boxed = node_cx.style.source_row.is_none()
++                                        && !matches!(
++                                            child,
++                                            BlockNode::Paragraph(_) | BlockNode::Heading { .. }
+                                         );
+-                                        continue;
+-                                    }
 +                                    items.push(
 +                                        div()
 +                                            .w_full()
@@ -1669,7 +1720,7 @@
                                  }
  
                                  items.push(
-@@ -1312,6 +1363,23 @@
+@@ -1312,6 +1395,23 @@
                                                      .mt(rems(0.4))
                                                      .mr_1p5()
                                                      .size(rems(0.875))
@@ -1693,7 +1744,7 @@
                                                      .items_center()
                                                      .justify_center()
                                                      .rounded(cx.theme().radius.half())
-@@ -1328,24 +1396,14 @@
+@@ -1328,24 +1428,14 @@
                                              )
                                          })
                                          .child(
@@ -1705,7 +1756,7 @@
 +                                                .child(content),
                                          ),
                                  );
-                             }
+-                            }
 -                            BlockNode::List { .. } => {
 -                                items.push(div().ml(rems(1.)).child(child.render_block(
 -                                    NodeRenderOptions {
@@ -1718,12 +1769,48 @@
 -                                    window,
 -                                    cx,
 -                                )));
--                            }
+                             }
 -                            _ => {}
                          }
                      }
                      items
-@@ -1678,13 +1736,16 @@
+@@ -1503,7 +1593,7 @@
+         }
+ 
+         div()
+-            .pb(rems(1.))
++            .when(node_cx.style.source_row.is_none(), |this| this.pb(rems(1.)))
+             .w_full()
+             .child(
+                 // Scroll viewport: clips and scrolls horizontally (overflow-x
+@@ -1588,7 +1678,7 @@
+         }
+ 
+         div()
+-            .pb(rems(1.))
++            .when(node_cx.style.source_row.is_none(), |this| this.pb(rems(1.)))
+             .w_full()
+             .child(
+                 div()
+@@ -1671,22 +1761,39 @@
+                         .children({
+                             let children_len = children.len();
+                             children.into_iter().enumerate().map(move |(index, c)| {
+-                                let is_last = index == children_len - 1;
+-                                c.render_block(options.is_last(is_last), node_cx, window, cx)
++                                let rows = index
++                                    .checked_sub(1)
++                                    .and_then(|ix| children[ix].rows_after(c, node_cx));
++                                let is_last =
++                                    index == children_len - 1 || node_cx.style.source_row.is_some();
++                                div().w_full().children(rows).child(c.render_block(
++                                    options.is_last(is_last),
++                                    node_cx,
++                                    window,
++                                    cx,
++                                ))
+                             })
+                         }),
                  )
                  .into_any_element(),
              BlockNode::List {
@@ -1741,8 +1828,15 @@
 +                    let mut item_index = start.saturating_sub(1);
                      for (ix, item) in children.into_iter().enumerate() {
                          let is_item = item.is_list_item();
++                        if ix > 0
++                            && let Some(rows) = children[ix - 1].rows_after(item, node_cx)
++                        {
++                            items.push(rows.into_any_element());
++                        }
  
-@@ -1694,6 +1755,7 @@
+                         items.push(Self::render_list_item(
+                             item,
+@@ -1694,6 +1801,7 @@
                              NodeRenderOptions {
                                  ix,
                                  ordered: *ordered,
@@ -1750,6 +1844,16 @@
                                  ..options
                              },
                              node_cx,
+@@ -1722,6 +1830,9 @@
+             }
+             BlockNode::HorizontalRule { .. } => div()
+                 .pb(mb)
++                .when_some(node_cx.style.source_row, |this, row| {
++                    this.py((row - px(2.)) / 2.)
++                })
+                 .child(div().id("horizontal-rule").bg(cx.theme().border).h(px(2.)))
+                 .into_any_element(),
+             BlockNode::Break { .. } => div().id("break").into_any_element(),
 --- a/crates/ui/src/text/state.rs
 +++ b/crates/ui/src/text/state.rs
 @@ -48,8 +48,24 @@
@@ -2024,7 +2128,13 @@
          let view = TextView::markdown("plugin-test", "").plugin(DummyTextViewPlugin);
 --- a/crates/ui/src/text/format/markdown.rs
 +++ b/crates/ui/src/text/format/markdown.rs
-@@ -172,6 +172,7 @@
+@@ -167,11 +167,13 @@
+     let span = node.position().map(|pos| Span {
+         start: cx.offset + pos.start.offset,
+         end: cx.offset + pos.end.offset,
++        lines: Some((pos.start.line, pos.end.line)),
+     });
+     if let Some(span) = span {
          paragraph.set_span(span);
      }
  
@@ -2032,7 +2142,7 @@
      let mut text = String::new();
  
      match node {
-@@ -180,6 +181,10 @@
+@@ -180,6 +182,10 @@
                  text.push_str(&parse_paragraph(paragraph, c, cx));
              });
          }
@@ -2043,7 +2153,7 @@
          Node::Text(val) => {
              text = val.value.clone();
              paragraph.push_str(&val.value)
-@@ -296,12 +301,26 @@
+@@ -296,12 +302,26 @@
                  tracing::warn!("unsupported inline node: {:#?}", node);
              }
          }
@@ -2071,7 +2181,15 @@
      source: &str,
      root: mdast::Node,
      cx: &mut NodeContext,
-@@ -374,6 +393,7 @@
+@@ -329,6 +349,7 @@
+     Some(Span {
+         start: cx.offset + pos.start.offset,
+         end: cx.offset + pos.end.offset,
++        lines: Some((pos.start.line, pos.end.line)),
+     })
+ }
+ 
+@@ -374,6 +395,7 @@
                  .collect();
              BlockNode::List {
                  ordered: list.ordered,
@@ -2079,7 +2197,7 @@
                  children,
                  span: new_span(list.position, cx),
              }
-@@ -395,12 +415,18 @@
+@@ -395,12 +417,18 @@
              html: false,
              span: new_span(val.position, cx),
          },
@@ -2104,7 +2222,7 @@
          Node::Heading(val) => {
              let mut paragraph = Paragraph::default();
              val.children.iter().for_each(|c| {
-@@ -413,12 +439,18 @@
+@@ -413,12 +441,18 @@
                  span: new_span(val.position, cx),
              }
          }
@@ -2129,7 +2247,7 @@
          Node::Html(val) => match super::html::parse(&val.value, cx) {
              Ok(el) => BlockNode::Root {
                  children: el.blocks,
-@@ -432,24 +464,42 @@
+@@ -432,24 +466,42 @@
                  BlockNode::Paragraph(Paragraph::new(val.value))
              }
          },
@@ -2579,3 +2697,31 @@
      }
  
      /// Check if a buffer line is completely hidden
+--- a/crates/ui/src/text/style.rs
++++ b/crates/ui/src/text/style.rs
+@@ -29,6 +29,9 @@
+     /// Style refinement applied to each table cell.
+     pub table_cell: StyleRefinement,
+     pub is_dark: bool,
++    /// Height of a source line. Blank lines, code fences and rules inside a block then take a
++    /// row each, as in an editor. Applies to a prepared AST.
++    pub source_row: Option<Pixels>,
+ }
+ 
+ impl PartialEq for TextViewStyle {
+@@ -36,6 +39,7 @@
+         self.paragraph_gap == other.paragraph_gap
+             && self.heading_base_font_size == other.heading_base_font_size
+             && self.highlight_theme == other.highlight_theme
++            && self.source_row == other.source_row
+     }
+ }
+ 
+@@ -50,6 +54,7 @@
+             table: StyleRefinement::default(),
+             table_cell: StyleRefinement::default(),
+             is_dark: false,
++            source_row: None,
+         }
+     }
+ }
