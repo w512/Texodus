@@ -14,7 +14,7 @@ Download the package for your system from [GitHub Releases](https://github.com/w
 
 - **macOS 12+ on Apple Silicon** — Open the DMG and drag Texodus to Applications.
 - **Windows x64** — Run the per-user NSIS installer ending in `-x64-setup.exe`. The installer is unsigned.
-- **Linux x86-64** — On Ubuntu 24.04, run `sudo apt install ./Texodus-5.2.0_amd64.deb` or make the AppImage executable with `chmod +x Texodus-5.2.0-x86_64.AppImage` and launch it. Both packages are built on Ubuntu 24.04. Older distributions may lack the required glibc version.
+- **Linux x86-64** — On Ubuntu 24.04, run `sudo apt install ./Texodus-5.2.1_amd64.deb` or make the AppImage executable with `chmod +x Texodus-5.2.1-x86_64.AppImage` and launch it. Both packages are built on Ubuntu 24.04. Older distributions may lack the required glibc version.
 
 **Upgrading from 4.x?** Save your drafts to files before replacing the app. Open your Markdown files directly in version 5. The new editor starts with its own preferences and session.
 

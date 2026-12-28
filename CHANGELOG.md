@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.2.1
+
+### Fixes
+
+- Texodus starts on Windows. Versions 5.0.0 to 5.2.0 closed with an "Access is denied" error ([#12](https://github.com/w512/texodus/issues/12)).
+
 ## 5.2.0
 
 ### Preview
