@@ -26,5 +26,47 @@ $process = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -or (Get-FileHash "$dir\Texodus.exe").Hash -ne (Get-FileHash target/release/texodus-native.exe).Hash) {
     throw 'Silent installation failed'
 }
+
+# Start the installed app with its own profile. A saved session proves that the
+# window opened: a startup error only shows a dialog.
+$check = Join-Path ([IO.Path]::GetTempPath()) "texodus-check-$PID"
+New-Item -ItemType Directory $check | Out-Null
+foreach ($name in 'first file', 'second file') { "# $name" | Set-Content "$check\$name.md" }
+$env:TEXODUS_NATIVE_CONFIG_DIR = "$check\profile"
+function Wait-Session($name) {
+    for ($i = 0; $i -lt 120; $i++) {
+        if ($app.HasExited) { throw "Texodus exited with code $($app.ExitCode)" }
+        try {
+            # Do not block the app from replacing the file.
+            $file = [IO.File]::Open("$check\profile\session.json", 'Open', 'Read', 'ReadWrite, Delete')
+            try { $text = [IO.StreamReader]::new($file).ReadToEnd() } finally { $file.Dispose() }
+            if (($text | ConvertFrom-Json).paths -like "*\$name.md") { return }
+        } catch { }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "Texodus did not open '$name.md'"
+}
+$app = Start-Process "$dir\Texodus.exe" -ArgumentList "`"$check\first file.md`"" -PassThru -RedirectStandardError "$check\errors.txt"
+try {
+    Wait-Session 'first file'
+    # A later launch hands its file to the running app and exits.
+    $later = Start-Process "$dir\Texodus.exe" -ArgumentList "`"$check\second file.md`"" -PassThru
+    if (!$later.WaitForExit(30000)) {
+        $later.Kill()
+        throw 'A later launch did not exit'
+    }
+    Wait-Session 'second file'
+} catch {
+    Get-Content "$check\errors.txt" -ErrorAction SilentlyContinue | Write-Host
+    throw
+} finally {
+    if (!$app.HasExited) {
+        $app.Kill()
+        $app.WaitForExit()
+    }
+    Remove-Item Env:TEXODUS_NATIVE_CONFIG_DIR
+}
+Remove-Item $check -Recurse -Force -ErrorAction SilentlyContinue
+
 $process = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 if ($process.ExitCode -or (Test-Path "$dir\Texodus.exe")) { throw 'Uninstall failed' }

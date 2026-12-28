@@ -696,22 +696,6 @@ impl Render for Desk {
             .when(modal, |root| root.child(self.render_file_prompt(cx)))
     }
 }
-fn lock_profile(root: &std::path::Path) -> std::io::Result<std::fs::File> {
-    std::fs::create_dir_all(root)?;
-    let lock = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(root.join(".profile.lock"))?;
-    lock.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => std::io::Error::new(
-            std::io::ErrorKind::WouldBlock,
-            "This profile is already open in another Texodus process.",
-        ),
-        std::fs::TryLockError::Error(e) => e,
-    })?;
-    Ok(lock)
-}
-
 /// Ask the running app to open the file, or just to come forward.
 fn forward(root: &std::path::Path, path: Option<&std::path::Path>) -> bool {
     // The other process has its own working directory.
@@ -741,7 +725,7 @@ fn main() {
             .map(PathBuf::from)
             .unwrap_or(root)
     };
-    let _profile_lock = match lock_profile(&root) {
+    let _profile_lock = match instance::lock(&root) {
         Ok(lock) => lock,
         Err(error) => {
             if !smoke

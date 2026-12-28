@@ -82,10 +82,10 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
 
 
         let profile_dir = view!(|d,_,_|d.profile.directory.clone());
-        assert!(super::lock_profile(&profile_dir).is_err());
+        assert!(super::instance::lock(&profile_dir).is_err());
         let independent = root.join("independent");
-        drop(super::lock_profile(&independent).unwrap());
-        drop(super::lock_profile(&independent).unwrap());
+        drop(super::instance::lock(&independent).unwrap());
+        drop(super::instance::lock(&independent).unwrap());
         eprintln!("Profile lock / independent profile / reopen OK");
         if std::env::var_os("TEXODUS_SMOKE_FAILURES").is_some() {
             until!(view!(|d,_,_| !d.busy));
