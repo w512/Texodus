@@ -2725,3 +2725,75 @@
          }
      }
  }
+--- a/crates/ui/src/menu/popup_menu.rs
++++ b/crates/ui/src/menu/popup_menu.rs
+@@ -8,7 +8,7 @@
+     Action, Anchor, AnyElement, App, AppContext, Bounds, Context, DismissEvent, Edges, Entity,
+     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
+     ParentElement, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+-    WeakEntity, Window, anchored, div, prelude::FluentBuilder, px, rems,
++    WeakEntity, Window, anchored, deferred, div, prelude::FluentBuilder, px, rems,
+ };
+ use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
+ 
+@@ -54,8 +54,6 @@
+         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+     },
+     /// A submenu item that opens another popup menu.
+-    ///
+-    /// NOTE: This is only supported when the parent menu is not `scrollable`.
+     Submenu {
+         icon: Option<Icon>,
+         label: SharedString,
+@@ -369,8 +367,6 @@
+     }
+ 
+     /// Set the menu to be scrollable to show vertical scrollbar.
+-    ///
+-    /// NOTE: If this is true, the sub-menus will cannot be support.
+     pub fn scrollable(mut self, scrollable: bool) -> Self {
+         self.scrollable = scrollable;
+         self
+@@ -1247,18 +1243,22 @@
+                         let (anchor, left) = self.submenu_anchor;
+                         let is_bottom_pos =
+                             matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
+-                        anchored()
+-                            .anchor(anchor)
+-                            .child(
+-                                div()
+-                                    .id("submenu")
+-                                    .occlude()
+-                                    .when(is_bottom_pos, |this| this.bottom_0())
+-                                    .when(!is_bottom_pos, |this| this.top_neg_1())
+-                                    .left(left)
+-                                    .child(menu.clone()),
+-                            )
+-                            .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
++                        // Deferred, so that a scrollable menu does not clip it.
++                        deferred(
++                            anchored()
++                                .anchor(anchor)
++                                .child(
++                                    div()
++                                        .id("submenu")
++                                        .occlude()
++                                        .when(is_bottom_pos, |this| this.bottom_0())
++                                        .when(!is_bottom_pos, |this| this.top_neg_1())
++                                        .left(left)
++                                        .child(menu.clone()),
++                                )
++                                .snap_to_window_with_margin(Edges::all(EDGE_PADDING)),
++                        )
++                        .with_priority(1)
+                     })
+                 }),
+         }
+@@ -1343,7 +1343,6 @@
+                     .on_prepaint(move |bounds, _, cx| view.update(cx, |r, _| r.bounds = bounds)),
+             )
+             .when(self.scrollable, |this| {
+-                // TODO: When the menu is limited by `overflow_y_scroll`, the sub-menu will cannot be displayed.
+                 this.vertical_scrollbar(&self.scroll_handle)
+             })
+     }

@@ -268,7 +268,7 @@ impl Desk {
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, cx| {
                 menu.action_context(focus.clone())
                     .scrollable(true)
-                    .max_h((w.viewport_size().height - px(66.)).min(px(440.)))
+                    .max_h(w.viewport_size().height - px(66.))
                     .menu("Command Palette…", action(Palette))
                     .menu("Toggle Focus Mode", action(Focus))
                     .menu("Settings…", action(Preferences))
@@ -472,5 +472,71 @@ impl Desk {
             .child(if format.crlf { "CRLF" } else { "LF" })
             .child(doc.view.status())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{
+        Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, Modifiers,
+        MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, Window, actions,
+        deferred, div, point, px, size,
+    };
+    use gpui_component::menu::PopupMenu;
+
+    actions!(submenu_test, [Chosen]);
+
+    struct Host {
+        menu: Entity<PopupMenu>,
+        chosen: usize,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .on_action(cx.listener(|host, _: &Chosen, _, _| host.chosen += 1))
+                .child(
+                    deferred(
+                        div()
+                            .absolute()
+                            .left(px(500.))
+                            .top(px(10.))
+                            .child(self.menu.clone()),
+                    )
+                    .with_priority(1),
+                )
+        }
+    }
+
+    /// The More menu scrolls, and scrolling used to clip its submenus away.
+    #[gpui::test]
+    fn submenu_of_a_scrollable_menu_opens_beside_it(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (host, cx) = cx.add_window_view(|w, cx| {
+            let menu = PopupMenu::build(w, cx, |menu, w, cx| {
+                menu.scrollable(true)
+                    .max_h(px(200.))
+                    .min_w(px(200.))
+                    .submenu("Export", w, cx, |menu, _, _| {
+                        menu.min_w(px(200.)).menu("HTML", Box::new(Chosen))
+                    })
+                    .menu("Save", Box::new(gpui_component::input::Undo))
+            });
+            menu.focus_handle(cx).focus(w, cx);
+            Host { menu, chosen: 0 }
+        });
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.run_until_parked();
+
+        cx.simulate_mouse_move(point(px(560.), px(28.)), None, Modifiers::default());
+        cx.run_until_parked();
+        // Left of the menu, where only the submenu can be.
+        let html = point(px(440.), px(28.));
+        cx.simulate_mouse_move(html, None, Modifiers::default());
+        cx.simulate_mouse_down(html, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(html, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(host.read_with(cx, |host, _| host.chosen), 1);
     }
 }

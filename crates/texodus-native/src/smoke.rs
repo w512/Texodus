@@ -530,6 +530,19 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
                 key!("enter");
                 until!(view!(|d,_,_|d.palette.is_none() && d.prefs.layout==Layout::Split));
                 eprintln!("Overflow menu / mouse execution / palette from Preview OK");
+                // The whole menu fits this window, and its submenus open beside it.
+                click!(1151.,26.);
+                for (name,y) in [("export",408.),("format",556.),("sidebar",584.),("appearance",612.)]{
+                    view!(|_,w,cx| w.defer(cx, move |w,cx|{
+                        w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent{position:point(px(1020.),px(y)),pressed_button:None,modifiers:Default::default()}),cx);
+                    }));
+                    capture!(format!("submenu-{name}.png"));
+                }
+                let base=view!(|d,_,_|d.prefs.size);
+                click!(900.,612.); // Larger Text
+                until!(view!(|d,_,_|d.prefs.size==base+1));
+                view!(|d,w,cx|d.run(Op::Smaller,w,cx));
+                eprintln!("Submenus of the overflow menu OK");
                 view!(|_, w, _| w.resize(size(px(760.), px(600.))));
                 until!(view!(|d, w, _| !d.sidebar_visible(w)));
                 key!("cmd-alt-s");

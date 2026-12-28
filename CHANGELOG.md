@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Export, Format, Sidebar and Appearance in the More menu open again ([#13](https://github.com/w512/texodus/issues/13)).
+- The More menu uses the full height of the window, so it scrolls only in a small one.
+- The sidebar lists the files of a restored project right after launch.
+
 ## 5.2.1
 
 ### Fixes
