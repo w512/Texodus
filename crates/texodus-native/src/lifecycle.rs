@@ -107,6 +107,10 @@ impl Desk {
                     desk.message = Some(msg);
                 }
                 desk.activate(desk.tabs.active, w, cx);
+                // The restored folder is otherwise listed only after its first change.
+                if desk.sidebar_visible(w) && desk.prefs.show_workspace {
+                    desk.scan_folder(true, cx);
+                }
             });
         })
         .detach()

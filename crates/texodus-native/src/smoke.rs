@@ -778,11 +778,31 @@ pub(super) fn start(w: &mut Window, cx: &mut Context<Desk>) {
             Some(watched.canonicalize().unwrap())
         );
         assert!(Settings::load(&dir.join("settings.json")).0.auto_save);
+        // An open project is restored as is, unlike the folder of the current document.
+        let shown = view!(|desk, _, cx| {
+            desk.sidebar.root = watched.canonicalize().unwrap().parent().map(PathBuf::from);
+            desk.sidebar.pinned = true;
+            desk.persist(cx);
+            std::mem::replace(&mut desk.prefs.sidebar, true)
+        });
+        // Let the new folder watcher report earlier changes first.
+        pause!(1000);
+        view!(|desk, _, _| desk.profile.flush()).recv().await.unwrap();
         view!(|desk, w, cx| {
+            assert!(desk.sidebar_visible(w) && desk.prefs.show_workspace);
             desk.tabs = Tabs::new(Pane::new("", w, cx));
             desk.restore(None, w, cx);
         });
         until!(view!(|desk, _, _| !desk.busy));
+        // It is listed without waiting for a change in the folder.
+        let listed = watched.canonicalize().unwrap();
+        until!(view!(|desk, _, _| desk.sidebar.files.iter().any(|e| e.path == listed)));
+        view!(|desk, _, cx| {
+            desk.prefs.sidebar = shown;
+            desk.sidebar.pinned = false;
+            desk.persist(cx);
+        });
+        eprintln!("Restored project is listed at once OK");
         assert!(view!(|desk, _, cx| desk
             .tabs
             .current()
