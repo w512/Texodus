@@ -60,6 +60,13 @@ jobs:
           path: target/dist/*
           if-no-files-found: error
           overwrite: true
+      # Not a part of the release: the draft takes only texodus-*.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ runner.os }}
+          path: target/symbols/*
+          if-no-files-found: error
+          overwrite: true
 
   draft:
     if: github.event_name == 'push' && github.ref_type == 'tag'

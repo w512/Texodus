@@ -12,6 +12,9 @@ id=dev.texodus.editor
 desktop="$root/usr/share/applications/$id.desktop"
 icon="$root/usr/share/icons/hicolor/128x128/apps/$id.png"
 install -Dm755 target/release/texodus-native "$root/usr/bin/texodus"
+# The full copy names the functions in crash reports. The packages go without them.
+install -Dm644 target/release/texodus-native target/symbols/texodus-native.symbols
+strip "$root/usr/bin/texodus"
 install -Dm644 assets/icon-128.png "$icon"
 mkdir -p "$(dirname "$desktop")" "$root/usr/share/doc/texodus"
 cp target/notices/* "$root/usr/share/doc/texodus/"

@@ -12,6 +12,9 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/Texodus.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp -p target/release/texodus-native "$bundle/Contents/MacOS/texodus-native"
+# The full copy names the functions in crash reports. The bundle goes without them.
+cp -p target/release/texodus-native target/release/texodus-native.symbols
+strip "$bundle/Contents/MacOS/texodus-native"
 cp assets/licenses/GPUI-LICENSE.txt "$bundle/Contents/Resources/"
 framework="$bundle/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$bundle/Contents/Frameworks"

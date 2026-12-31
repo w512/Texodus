@@ -52,6 +52,14 @@ If interrupted, use `python3 scripts/release-macos.py --resume` for the same bui
 
 For additional testing, run `xcrun swift scripts/check-dialogs-macos.swift` from an Accessibility-enabled terminal with the test window active. This checks saving, external conflicts, cancelling a quit and retrying a failed session write.
 
+## Read crash reports
+
+The packages carry no function names. Keep the full copy of every release: `target/notary-<build>/texodus-native.symbols` for macOS and the `symbols-Linux` and `symbols-Windows` artifacts of the Desktop packages workflow, which GitHub deletes after 90 days. On macOS, take the load address and the frame addresses from the report:
+
+```sh
+atos -arch arm64 -o target/notary-<build>/texodus-native.symbols -l <load address> <address>
+```
+
 ## Publish after approval
 
 Edit the existing draft and attach the three files in `target/notary-<build>/assets/`. Do not upload notarization logs, credentials or test archives. For version 5.2.2, use tag `v5.2.2` and the [release notes](RELEASE_NOTES.md).

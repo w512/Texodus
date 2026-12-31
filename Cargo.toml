@@ -10,5 +10,10 @@ gpui-component = { path = "vendor/gpui-component/crates/ui" }
 [profile.dev.package.markdown]
 opt-level = 2
 
+# Released programs carry every library they use, so size matters here.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [patch.crates-io]
 markdown = { path = "vendor/markdown" }

@@ -103,6 +103,7 @@ def main():
     archive = state / "Texodus.zip"
     if not (state / "app.json").exists():
         run("./scripts/package-macos.sh")
+        shutil.copy2(release / "texodus-native.symbols", state)
         archive.unlink(missing_ok=True)
         run("ditto", "-c", "-k", "--keepParent", app, archive)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())

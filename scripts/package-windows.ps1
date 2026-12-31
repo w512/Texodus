@@ -10,6 +10,9 @@ rc.exe /fo target/icon.res target/icon.rc
 if ($LASTEXITCODE) { throw 'Resource compilation failed' }
 cargo rustc --release --locked -p texodus-native --bin texodus-native -- -C "link-arg=$PWD\target\icon.res" -C link-arg=/SUBSYSTEM:WINDOWS -C link-arg=/ENTRY:mainCRTStartup
 if ($LASTEXITCODE) { throw 'Windows build failed' }
+# The symbols name the functions in crash reports. The installer goes without them.
+New-Item -ItemType Directory -Force target/symbols | Out-Null
+Copy-Item target/release/texodus_native.pdb target/symbols
 
 $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
 if (!(Test-Path $compiler)) {

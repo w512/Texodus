@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix="texodus-update-") as directory, \
     (new_app / "Contents/Info.plist").write_bytes(plistlib.dumps(updated))
     subprocess.run(["codesign", "--force", "--sign", "-", new_app], check=True)
     disk = tmp / "test.dmg"
-    subprocess.run(["hdiutil", "create", "-quiet", "-format", "UDZO", "-fs", "HFS+",
+    subprocess.run(["hdiutil", "create", "-quiet", "-format", "ULMO", "-fs", "HFS+",
                     "-volname", "TexodusTest", "-srcfolder", stage, disk], check=True)
     signature = subprocess.check_output([tool, "--ed-key-file", "-", "-p", disk], input=key).strip()
     server.image = disk.read_bytes()

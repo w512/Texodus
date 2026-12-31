@@ -15,7 +15,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/image"
 ditto "$bundle" "$stage/image/Texodus.app"
 ln -s /Applications "$stage/image/Applications"
-hdiutil create -quiet -volname Texodus -fs HFS+ -format UDZO \
+hdiutil create -quiet -volname Texodus -fs HFS+ -format ULMO \
     -srcfolder "$stage/image" "$stage/Texodus.dmg"
 if [ -n "${TEXODUS_SIGN_IDENTITY:-}" ]; then
     codesign --timestamp --sign "$TEXODUS_SIGN_IDENTITY" "$stage/Texodus.dmg"
